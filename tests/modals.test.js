@@ -136,20 +136,35 @@ function testAppearancePreviewAppliesLabelDisplayMode() {
   }
 }
 
-function testEmptyDescriptionCanStayClosed() {
-  const modal = Object.create(CardModal.prototype);
-  modal.localDetails = "";
-  modal.readOnly = false;
-  modal.editingDetails = false;
-  modal.detailsEditDismissed = false;
+/** An empty description opens read-only; the Edit button is what opens the editor. */
+function testEmptyDescriptionOpensEditorOnlyOnRequest() {
+  const prevDoc = global.document;
+  global.document = makePopoverMockDom();
+  try {
+    const modal = Object.create(CardModal.prototype);
+    modal.localDetails = "";
+    modal.detailsDraft = "";
+    modal.readOnly = false;
+    modal.editingDetails = false;
+    let renders = 0;
+    modal.render = () => { renders += 1; };
 
-  assert.strictEqual(modal.shouldEditDetails(), true);
-  modal.detailsEditDismissed = true;
-  assert.strictEqual(modal.shouldEditDetails(), false);
-  modal.editingDetails = true;
-  assert.strictEqual(modal.shouldEditDetails(), true);
-  modal.readOnly = true;
-  assert.strictEqual(modal.shouldEditDetails(), false);
+    assert.strictEqual(modal.shouldEditDetails(), false);
+    const field = modal.renderDetailsField();
+    assert.strictEqual(modal.editingDetails, false);
+    assert.strictEqual(field.querySelectorAll(".ot-empty-text").length, 1);
+    const editButton = field.querySelectorAll(".ot-details-edit-button")[0];
+    assert.ok(editButton);
+
+    editButton.click();
+    assert.strictEqual(modal.editingDetails, true);
+    assert.strictEqual(renders, 1);
+    assert.strictEqual(modal.shouldEditDetails(), true);
+    modal.readOnly = true;
+    assert.strictEqual(modal.shouldEditDetails(), false);
+  } finally {
+    global.document = prevDoc;
+  }
 }
 
 function testChecklistNoteDraftLifecycle() {
@@ -331,7 +346,6 @@ async function testDescriptionSaveRollsBackAfterFailure() {
   modal.localDetails = "Saved description";
   modal.detailsDraft = "Unsaved description";
   modal.editingDetails = true;
-  modal.detailsEditDismissed = false;
   modal.saveNow = async () => { throw new Error("save failed"); };
 
   await assert.rejects(() => modal.persistDetailsDraft("Unsaved description"), /save failed/);
@@ -351,7 +365,6 @@ async function testAutoSaveKeepsTheEditingSessionOpen() {
   modal.localDetails = "Original";
   modal.detailsDraft = "Original and more";
   modal.editingDetails = true;
-  modal.detailsEditDismissed = false;
   const written = [];
   modal.saveNow = async () => { written.push(modal.localDetails); };
 
@@ -367,7 +380,6 @@ async function testAutoSaveKeepsTheEditingSessionOpen() {
   await modal.persistDetailsDraft("Original and more");
   assert.strictEqual(modal.editingDetails, false);
   assert.strictEqual(modal.detailsDraft, "");
-  assert.strictEqual(modal.detailsEditDismissed, false);
 }
 
 /**
@@ -380,7 +392,6 @@ async function testAutoSaveRecordsOneUndoPerEditingSession() {
   modal.localDetails = "";
   modal.detailsDraft = "";
   modal.editingDetails = true;
-  modal.detailsEditDismissed = false;
   modal.detailsUndoRecorded = false;
   const snapshots = [];
   modal.saveNow = async (options) => { snapshots.push(options.recordUndo); };
@@ -1227,7 +1238,7 @@ function testTask6ModalsLocalizeDynamicallyInSpanish() {
 }
 
 async function run() {
-  testEmptyDescriptionCanStayClosed();
+  testEmptyDescriptionOpensEditorOnlyOnRequest();
   testChecklistNoteDraftLifecycle();
   testDescriptionMarkdownFormatting();
   testDescriptionAutoformatTriggers();

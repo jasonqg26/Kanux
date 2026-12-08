@@ -136,7 +136,6 @@ function buildDetailsField(modal, options = {}) {
 
   const showEditor = () => {
     if (modal.readOnly) return;
-    modal.detailsEditDismissed = false;
     modal.editingDetails = true;
     modal.detailsDraft = modal.localDetails;
     if (modal.sheetPlacements) modal.sheetPlacements.delete(sheetKey);

@@ -57,7 +57,6 @@ class CardModal extends Modal {
     this.editingDetails = false;
     // One undo snapshot per description editing session; see autoSaveDetails.
     this.detailsUndoRecorded = false;
-    this.detailsEditDismissed = false;
     this.pendingDetailAttachments = new Set();
     this.localChecklists = [];
     this.localDependencies = [];
@@ -110,7 +109,6 @@ class CardModal extends Modal {
     this.editingDetails = false;
     // One undo snapshot per description editing session; see autoSaveDetails.
     this.detailsUndoRecorded = false;
-    this.detailsEditDismissed = false;
     this.localChecklists = normalizeChecklists(clone(card.checklists || []), []);
     this.localDependencies = normalizeDependencies(card.dependencies);
     // Group ids whose description field stays visible while still empty, so
@@ -639,9 +637,7 @@ class CardModal extends Modal {
   }
 
   shouldEditDetails() {
-    const emptyDescription = !String(this.localDetails || "").trim();
-    return !this.readOnly
-      && (this.editingDetails || typeof this.focusDetailsAt === "number" || (emptyDescription && !this.detailsEditDismissed));
+    return !this.readOnly && (this.editingDetails || typeof this.focusDetailsAt === "number");
   }
 
   /**
@@ -673,7 +669,6 @@ class CardModal extends Modal {
     this.editingDetails = false;
     // The session is over, so the next edit takes its own undo snapshot.
     this.detailsUndoRecorded = false;
-    this.detailsEditDismissed = !this.localDetails;
   }
 
   /**
