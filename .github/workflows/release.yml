@@ -18,8 +18,14 @@ jobs:
   release:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/developer'
+    env:
+      # Optional: a fine-grained token with the "Copilot Requests" permission. Without it the
+      # release uses GitHub's automatic notes.
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_PAT }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, to list the commits since the last release
 
       - uses: actions/setup-node@v4
         with:
@@ -71,11 +77,62 @@ jobs:
           git commit -m "chore: release ${{ steps.version.outputs.version }}" -- manifest.json versions.json
           git push origin HEAD:developer
 
+      - name: Collect changes for the release notes
+        if: env.COPILOT_GITHUB_TOKEN != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          range=${previous:+$previous..}HEAD
+          {
+            echo "Write the GitHub release notes for Kanux $VERSION, an Obsidian plugin for kanban boards and tables whose cards are Markdown notes."
+            echo "Readers are Obsidian users, not developers. Use English and this exact Markdown shape:"
+            echo
+            echo "## What's Changed"
+            echo "### Features"
+            echo "- **Short name**: one or two sentences on what the user can now do."
+            echo "### Fixes"
+            echo "- **Short name**: what was wrong and that it is fixed."
+            echo
+            echo "Rules: only describe changes listed below; skip internal work (tests, CI, docs, refactors) unless it changes what users see;"
+            echo "drop a section that would be empty; no intro or closing sentence; never mention AI, Copilot or co-authors."
+            echo "Answer with the notes only."
+            echo
+            echo "Commits since ${previous:-the first commit}:"
+            git log "$range" --no-merges --format='- %s%n%b' | grep -v '^Co-Authored-By' | grep -v '^$'
+            echo
+            echo "Files changed:"
+            git diff --stat "$range" | tail -40
+          } > "$RUNNER_TEMP/notes-prompt.txt"
+          echo "PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
+
+      - name: Install Copilot CLI
+        if: env.COPILOT_GITHUB_TOKEN != ''
+        run: npm install -g @github/copilot
+
+      - name: Write release notes with Copilot
+        id: notes
+        if: env.COPILOT_GITHUB_TOKEN != ''
+        continue-on-error: true # a Copilot failure falls back to automatic notes, never blocks the release
+        uses: actions/ai-inference@v3
+        with:
+          prompt-file: ${{ runner.temp }}/notes-prompt.txt
+          system-prompt: You write concise, accurate release notes and never invent changes.
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES_FILE: ${{ steps.notes.outputs.response-file }}
         run: |
-          gh release create "${{ steps.version.outputs.version }}" main.js manifest.json styles.css \
+          notes=(--generate-notes)
+          if [ -n "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ]; then
+            if [ -n "$PREVIOUS_TAG" ]; then
+              printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$GITHUB_REPOSITORY" "$PREVIOUS_TAG" "$VERSION" >> "$NOTES_FILE"
+            fi
+            notes=(--notes-file "$NOTES_FILE")
+          fi
+          gh release create "$VERSION" main.js manifest.json styles.css \
             --target "$(git rev-parse HEAD)" \
-            --title "${{ steps.version.outputs.version }}" \
-            --generate-notes
+            --title "$VERSION" \
+            "${notes[@]}"

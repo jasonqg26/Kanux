@@ -12,6 +12,18 @@ El workflow sube la versión en `manifest.json` y `versions.json`, corre `node c
 
 Si dejás **Version** vacío, publica la versión que ya está en `manifest.json` (útil si la subiste a mano).
 
+## Notas escritas por Copilot
+
+Si el repo tiene el secreto `COPILOT_PAT`, Copilot escribe las notas de la release a partir de los commits desde la versión anterior (en inglés, con secciones Features y Fixes). Si no está, o si Copilot falla, se usan las notas automáticas de GitHub: la release sale igual.
+
+Configurarlo, una sola vez:
+
+1. En GitHub: tu foto → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. En **Permissions**, agregá **Copilot Requests** (lectura). No hace falta acceso a repositorios.
+3. Copiá el token y guardalo en el repo: **Settings → Secrets and variables → Actions → New repository secret**, nombre `COPILOT_PAT`.
+
+Las notas salen tan buenas como los mensajes de commit: escribí commits claros (`feat: ...`, `fix: ...`). Revisá la release después de publicarla y editala si hace falta.
+
 ## Reglas
 
 - La versión va sin `v` (`0.5.1`, no `v0.5.1`): Obsidian lo exige. El workflow rechaza otro formato.
