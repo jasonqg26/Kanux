@@ -837,7 +837,67 @@ function testI18nEngineParityAndLocalizedHelpers() {
   }
 }
 
+function checklistItemTexts(card) {
+  return card.checklists.map((group) => group.items.map((item) => item.text));
+}
+
+// Bug 2 (0.5.0): a Spanish heading typed inside Details ended the description,
+// and the next save deleted everything after it.
+function testBug2SpanishHeadingInsideDetailsDoesNotCutIt() {
+  for (const heading of ["Tareas", "Lista de tareas", "Lista de verificación", "Detalles"]) {
+    const details = `Antes\n\n## ${heading}\n- [ ] comprar pan\nDespués`;
+    const card = parseCardMarkdown(`# Plan\n\n## Details\n${details}\n\n## Checklist\n### Pasos\n- [ ] Uno\n`);
+    assert.strictEqual(card.details, details, heading);
+    assert.deepStrictEqual(checklistItemTexts(card), [["Uno"]], heading);
+  }
+}
+
+// Bug 2 (0.5.0): "### Checklist" inside Details was taken for the "## Checklist" section.
+function testBug2SubheadingNamedLikeASectionIsNotTheSection() {
+  const card = parseCardMarkdown(
+    "# Plan\n\n## Details\nAntes\n### Checklist\n- [ ] dentro de los detalles\n\n## Checklist\n### Pasos\n- [ ] Uno\n",
+  );
+  assert.strictEqual(card.details, "Antes\n### Checklist\n- [ ] dentro de los detalles");
+  assert.deepStrictEqual(card.checklists.map((group) => group.title), ["Pasos"]);
+  assert.deepStrictEqual(checklistItemTexts(card), [["Uno"]]);
+  assert.strictEqual(parseCardMarkdown("# T\n\n### Details\nno\n\n## Details\nsí\n").details, "sí");
+}
+
+// Bug 2 (0.5.1): a card whose "## Details" was renamed by hand to "## Detalles" still has its
+// "## Checklist", and that canonical heading must not make the description unreadable.
+function testBug2DetallesIsTheDetailsOfACardWithNoDetailsHeading() {
+  const card = parseCardMarkdown("---\nkanban-card-id: card-1\n---\n\n# Plan\n\n## Detalles\ntexto\n\n## Checklist\n### Pasos\n- [ ] Uno\n");
+  assert.strictEqual(card.details, "texto");
+  assert.deepStrictEqual(checklistItemTexts(card), [["Uno"]]);
+
+  // Bug 2 still holds in that card: "## Tareas" is text, not the end of the description.
+  const withHeadingInside = parseCardMarkdown("# Plan\n\n## Detalles\ntexto\n\n## Tareas\n- [ ] sigue en detalles\n\n## Checklist\n- [ ] Uno\n");
+  assert.strictEqual(withHeadingInside.details, "texto\n\n## Tareas\n- [ ] sigue en detalles");
+  assert.deepStrictEqual(checklistItemTexts(withHeadingInside), [["Uno"]]);
+}
+
+// Bug 2 (0.5.1): a Spanish heading written above every canonical one is inside none of those
+// sections, so it is still read as 0.5.0 read it instead of being left out of the card.
+function testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts() {
+  const tasksAbove = parseCardMarkdown("# Plan\n\n## Tareas\n- [ ] Arriba\n\n## Details\nTexto\n\n## Checklist\n");
+  assert.strictEqual(tasksAbove.details, "Texto");
+  assert.deepStrictEqual(checklistItemTexts(tasksAbove), [["Arriba"]]);
+
+  const detallesAboveAnEmptyDetails = parseCardMarkdown("# Plan\n\n## Detalles\nTexto\n\n## Details\n\n## Checklist\n- [ ] Uno\n");
+  assert.strictEqual(detallesAboveAnEmptyDetails.details, "Texto");
+  assert.deepStrictEqual(checklistItemTexts(detallesAboveAnEmptyDetails), [["Uno"]]);
+
+  // The same heading again inside Details is text there, as bug 2 requires.
+  const twice = parseCardMarkdown("# Plan\n\n## Tareas\n- [ ] Arriba\n\n## Details\nAntes\n\n## Tareas\nDespués\n\n## Checklist\n");
+  assert.strictEqual(twice.details, "Antes\n\n## Tareas\nDespués");
+  assert.deepStrictEqual(checklistItemTexts(twice), [["Arriba"]]);
+}
+
 testLegacyChecklistMigration();
+testBug2SpanishHeadingInsideDetailsDoesNotCutIt();
+testBug2SubheadingNamedLikeASectionIsNotTheSection();
+testBug2DetallesIsTheDetailsOfACardWithNoDetailsHeading();
+testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts();
 testRegisteredIconAndGenericFallback();
 testChecklistItemNoteBody();
 testNamedChecklistRoundTrip();

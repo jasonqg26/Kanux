@@ -9,27 +9,27 @@ const { cleanCardCode } = require("./numbering");
 // when it's one of these AND outside a fenced code block - so a user can write a
 // "## " heading (or a "## " comment inside a ``` block) in Details without the
 // text after it being silently truncated.
-const CARD_SECTION_HEADINGS = [
-  "Details",
-  "Detalles",
-  "Detaylar",
-  "Checklist",
-  "Lista de verificación",
-  "Lista de tareas",
-  "Tareas",
-  "Yapılacaklar",
-  "Kontrol listesi",
-];
+// Headings Kanux itself writes (plus legacy Turkish ones from upstream).
+const CARD_SECTION_HEADINGS = ["Details", "Detaylar", "Checklist", "Yapılacaklar", "Kontrol listesi"];
+// Spanish headings a person writes by hand. They only count outside the card's own sections
+// (see honouredHeadings), so a "## Tareas" written inside Details never cuts it short.
+const SPANISH_SECTION_HEADINGS = ["Detalles", "Lista de verificación", "Lista de tareas", "Tareas"];
+
+// Where the first of these headings has a line of its own in the note, or -1.
+function headingIndex(markdown, headings) {
+  return String(markdown || "").search(new RegExp(`^## (?:${headings.join("|")})[ \\t\\r]*$`, "m"));
+}
 
 /**
  * Reads a second-level Markdown section body, stopping before the next H2.
  */
 function getSection(markdown, heading, boundaries) {
-  const marker = `## ${heading}`;
-  const start = String(markdown || "").indexOf(marker);
-  if (start === -1) return "";
+  // Whole-line match, so "### Checklist" inside Details is not taken for the section.
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^## ${escaped}[ \\t\\r]*$`, "m").exec(String(markdown || ""));
+  if (!match) return "";
 
-  const body = String(markdown).slice(start + marker.length);
+  const body = String(markdown).slice(match.index + match[0].length);
   const boundarySet = Array.isArray(boundaries) && boundaries.length
     ? new Set(boundaries.map((h) => `## ${h}`))
     : null;
@@ -53,12 +53,42 @@ function getSection(markdown, heading, boundaries) {
   return kept.join("\n").trim();
 }
 
-function getSectionAny(markdown, headings) {
+const DETAILS_HEADINGS = ["Details", "Detaylar", "Detalles"];
+const CHECKLIST_HEADINGS = ["Checklist", "Yapılacaklar", "Kontrol listesi", "Lista de verificación", "Lista de tareas", "Tareas"];
+
+// The section headings this note has as a Kanux card: the canonical ones, and "## Detalles" when
+// "## Details" was renamed to it by hand (such a card still has its "## Checklist").
+function ownHeadings(markdown) {
+  const renamedDetails = headingIndex(markdown, CARD_SECTION_HEADINGS) !== -1 && headingIndex(markdown, ["Details", "Detaylar"]) === -1;
+  return renamedDetails ? [...CARD_SECTION_HEADINGS, "Detalles"] : CARD_SECTION_HEADINGS;
+}
+
+// The headings that count as card sections in this note: its own, and the Spanish ones written
+// above every one of its own, where no section of the card can contain them. A note written by
+// hand has none of its own, so all of its Spanish headings count.
+function honouredHeadings(markdown) {
+  const text = String(markdown || "");
+  const own = ownHeadings(text);
+  const firstOwn = headingIndex(text, own);
+  const above = firstOwn === -1 ? text : text.slice(0, firstOwn);
+  return [...own, ...SPANISH_SECTION_HEADINGS.filter((heading) => headingIndex(above, [heading]) !== -1)];
+}
+
+// The first of `headings` that has text in this note, with that text.
+function findSection(markdown, headings) {
+  const own = ownHeadings(markdown);
+  const honoured = honouredHeadings(markdown);
   for (const heading of headings) {
-    const section = getSection(markdown, heading, CARD_SECTION_HEADINGS);
-    if (section) return section;
+    if (!honoured.includes(heading)) continue;
+    // One of the card's own sections only ends at another: a Spanish heading inside it is text.
+    const body = getSection(markdown, heading, own.includes(heading) ? own : honoured);
+    if (body) return { heading, body };
   }
-  return "";
+  return { heading: "", body: "" };
+}
+
+function getSectionAny(markdown, headings) {
+  return findSection(markdown, headings).body;
 }
 
 const CARD_METADATA_KEYS = new Set([
@@ -168,8 +198,8 @@ function parseCardMarkdown(markdown) {
     archived: optionalMetadata(metadata, "archived", parseBoolean),
     startDate: optionalMetadata(metadata, "start", cleanDate),
     dueDate: optionalMetadata(metadata, "due", cleanDate),
-    details: getSectionAny(document, ["Details", "Detalles", "Detaylar"]),
-    checklists: parseChecklists(getSectionAny(document, ["Checklist", "Lista de verificación", "Lista de tareas", "Tareas", "Yapılacaklar", "Kontrol listesi"])),
+    details: getSectionAny(document, DETAILS_HEADINGS),
+    checklists: parseChecklists(getSectionAny(document, CHECKLIST_HEADINGS)),
   };
 }
 

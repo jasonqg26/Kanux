@@ -1559,6 +1559,102 @@ async function testSaveBoardListTemplateCommandAndSettingsManagement() {
   }
 }
 
+function noteFile(path) {
+  const name = path.split("/").pop();
+  return { path, name, basename: name.replace(/\.md$/, ""), extension: "md" };
+}
+
+// A vault held in two maps: `files` (path -> file) and `contents` (path -> text).
+function useMemoryVault(plugin, files, contents) {
+  const { vault } = plugin.app;
+  vault.getMarkdownFiles = () => Object.values(files).filter((file) => file.extension === "md");
+  vault.read = async (file) => contents[file.path] || "";
+  vault.modify = async (file, text) => { contents[file.path] = text; };
+  vault.create = async (path, text) => {
+    contents[path] = text;
+    files[path] = noteFile(path);
+    return files[path];
+  };
+  vault.createFolder = async (path) => { files[path] = { path, children: [] }; };
+  plugin.app.workspace = { getLeavesOfType: () => [] };
+  plugin.normalizeCardFilePath = async () => false;
+}
+
+function createWrittenCardScenario() {
+  const list = { id: "list-1", title: "Doing", color: "#3b82f6", cardIds: ["card-0", "card-1"] };
+  const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [list] };
+  const card = {
+    id: "card-1",
+    boardId: board.id,
+    listId: list.id,
+    title: "Deploy",
+    code: "BUG-014",
+    filePath: "Project/cards/Deploy.md",
+    details: "Ship it.",
+    labels: [{ name: "Urgente", color: "#ef4444" }],
+    assignees: [],
+    dependencies: [{ cardId: "card-2", blocking: "block" }],
+    checklists: [{ id: "checklist-1", title: "Pasos", color: "#3b82f6", items: [{ id: "item-1", text: "Uno", done: true }] }],
+    completed: false,
+    archived: false,
+    startDate: "2026-12-01",
+    dueDate: "2026-12-31",
+  };
+  const files = { Project: { path: "Project", children: [] }, "Project/cards": { path: "Project/cards", children: [] } };
+  const contents = {};
+  const plugin = createPlugin({ activeBoardId: board.id, boards: [board], cards: { [card.id]: card } }, files);
+  useMemoryVault(plugin, files, contents);
+  return { plugin, card, contents };
+}
+
+// Byte for byte what 0.5.0 writes for the card above.
+const WRITTEN_CARD_NOTE = [
+  "---",
+  "kanban-card-id: card-1",
+  "kanban-board-id: board-1",
+  "kanban-list-id: list-1",
+  "kanux-card-code: BUG-014",
+  "position: 1",
+  "tags: [\"kanux/project/doing\"]",
+  "kanux-board: \"Project\"",
+  "kanux-list: \"Doing\"",
+  "kanux-list-color: \"#3b82f6\"",
+  "labels: Urgente|#ef4444",
+  "assignees: ",
+  "depends-on: card-2|block",
+  "completed: false",
+  "archived: false",
+  "start: 2026-12-01",
+  "due: 2026-12-31",
+  "---",
+  "",
+  "# Deploy",
+  "",
+  "## Details",
+  "Ship it.",
+  "",
+  "## Checklist",
+  "### Pasos <!--kanux-checklist-color:#3b82f6--> <!--kanux-checklist-id:checklist-1-->",
+  "- [x] Uno <!--kanux-item-id:item-1-->",
+  "",
+].join("\n");
+
+// Bug 2 (0.5.1): renaming "## Details" to "## Detalles" in the editor emptied the card,
+// and opening it and saving wrote that empty description over the text.
+async function testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten() {
+  const { plugin, card, contents } = createWrittenCardScenario();
+  await plugin.writeCardFile(card);
+  contents[card.filePath] = WRITTEN_CARD_NOTE.replace("## Details\nShip it.", "## Detalles\nEnviar el viernes.");
+
+  await plugin.syncBoardCardsFromFolder(plugin.data.boards[0]);
+  assert.strictEqual(card.details, "Enviar el viernes.");
+  await plugin.hydrateCardFromFile(card);
+  assert.strictEqual(card.details, "Enviar el viernes.");
+
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], WRITTEN_CARD_NOTE.replace("Ship it.", "Enviar el viernes."));
+}
+
 async function run() {
   await testMoveCardIsRefusedByATotalBlock();
   await testBlockedCardStillReordersInsideItsList();
@@ -1602,6 +1698,7 @@ async function run() {
   await testSaveRenameDeleteListTemplatesAndEmptyBoardGuard();
   await testCreateBoardFromListTemplateAndEmptyListsOption();
   await testSaveBoardListTemplateCommandAndSettingsManagement();
+  await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   console.log("plugin tests passed");
 }
 
