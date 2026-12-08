@@ -1,0 +1,49 @@
+# Publishes the version in manifest.json as a GitHub release with the three files Obsidian downloads.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Read and validate version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          min_app=$(node -p "require('./manifest.json').minAppVersion")
+          listed=$(node -p "require('./versions.json')['$version'] || ''")
+          if [ "$listed" != "$min_app" ]; then
+            echo "::error::versions.json needs \"$version\": \"$min_app\""
+            exit 1
+          fi
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "::error::Release $version already exists. Bump the version in manifest.json and versions.json."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test
+        run: node check.js
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.version }}" main.js manifest.json styles.css \
+            --target "$GITHUB_SHA" \
+            --title "${{ steps.version.outputs.version }}" \
+            --generate-notes

@@ -6,7 +6,7 @@ Kanux es un plugin de Obsidian en JavaScript puro: sin `npm`, sin dependencias y
 
 - `src/`: código fuente. Entrada en `src/plugin.js`. El mapa de módulos está en [ARCHITECTURE.md](ARCHITECTURE.md).
 - `build.js`: une todo `src/` en un solo `main.js` (el archivo que carga Obsidian) e incrusta `bink.wav` como sonido de completado.
-- `main.js`: **generado**. Nunca se edita a mano.
+- `main.js`: **generado** y fuera de Git. Nunca se edita a mano. Para publicar, ver [PUBLICACION.md](PUBLICACION.md).
 - `styles.css` y `manifest.json`: se usan tal cual.
 - `tests/`: cuatro suites con `assert` de Node, sin framework.
 
