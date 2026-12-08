@@ -1842,6 +1842,41 @@ async function testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite() {
   assert.strictEqual(contents[card.filePath], expected);
 }
 
+// 0.5.1: a write held back because the note changed on disk recorded that newer text as
+// seen. The resync then skipped the card as unchanged, and the next write put the old card
+// over the note. moveCardToBoard writes the same card twice in a row.
+async function testAHeldWriteIsNotFollowedByOneThatOverwritesTheNote() {
+  const { plugin, card, contents } = createWrittenCardScenario();
+  plugin.queueResync = () => {};
+  await plugin.writeCardFile(card);
+  const editedElsewhere = contents[card.filePath].replace("Ship it.", "Ship it on Friday.");
+  contents[card.filePath] = editedElsewhere;
+
+  card.completed = true;
+  assert.strictEqual(await plugin.writeCardFile(card), undefined);
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], editedElsewhere);
+
+  // The resync the held write asked for reads the note, and only then a write lands.
+  await plugin.syncBoardCardsFromFolder(plugin.data.boards[0]);
+  assert.strictEqual(card.details, "Ship it on Friday.");
+  card.completed = true;
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], editedElsewhere.replace("completed: false", "completed: true"));
+}
+
+// The same at startup: the bulk rewrite holds back a note it has not read this session.
+async function testAHeldBulkWriteIsNotFollowedByOneThatOverwritesTheNote() {
+  const { plugin, card, contents } = createWrittenCardScenario();
+  plugin.queueResync = () => {};
+  const neverRead = WRITTEN_CARD_NOTE.replace("Ship it.", "Written on another device.");
+  await plugin.app.vault.create(card.filePath, neverRead);
+
+  await plugin.writeCardFile(card, { bulk: true });
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], neverRead);
+}
+
 // 0.5.1: deleting a board trashed its whole folder, with the notes of cards that had gone to
 // another board without them, and the confirmation counted cards whose note was not in it.
 async function testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards() {
@@ -2056,6 +2091,8 @@ async function run() {
   await testWriteCardFileWritesANormalCardExactlyAsBefore();
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
+  await testAHeldWriteIsNotFollowedByOneThatOverwritesTheNote();
+  await testAHeldBulkWriteIsNotFollowedByOneThatOverwritesTheNote();
   await testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards();
   await testACopyOfACardNoteElsewhereIsNeitherTrashedNorTakenForTheCard();
   await testLinkingACopyOfACardNoteGivesItItsOwnId();

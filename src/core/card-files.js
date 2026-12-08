@@ -346,7 +346,9 @@ const cardFileMethods = {
     const unknownDisk = options.bulk && current !== null && seen === undefined;
 
     if (changedUnderUs || unknownDisk) {
-      this.diskSignatures.set(card.id, current);
+      // No note text equals this: the resync cannot skip the card as unchanged, and every
+      // later write is held back too until the note has been read again.
+      this.diskSignatures.set(card.id, null);
       this.pendingResync = true;
       // Don't let a user's edit vanish silently; the resync below repaints the
       // board with what's actually on disk.
