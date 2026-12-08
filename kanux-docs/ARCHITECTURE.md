@@ -9,7 +9,7 @@ src/
   plugin.js          Entrada del bundler: ciclo de vida, comandos, undo y refresco de vistas.
   board-view.js      Barrel → src/board/board-view.js (los tests y consumidores importan aquí).
   modals.js          Barrel → src/modals/ (una sola ruta de import para los modales).
-  helpers.js         Barrel → src/helpers/ (constantes y utilidades puras compartidas; ver HELPERS-CATALOG.md).
+  helpers.js         Barrel → src/helpers/ (constantes y utilidades puras compartidas; ver la tabla de abajo).
   helpers/           Submódulos de helpers por dominio (fechas, etiquetas, miembros, dependencias, numeración, DOM, checklists, markdown, i18n).
   i18n/              Diccionarios de interfaz (`en.js`, `es.js`) consumidos por `helpers/i18n.js`.
   core/              Lógica del plugin: datos, persistencia y sync.
@@ -19,7 +19,7 @@ src/
   settings/          Pestaña de ajustes del plugin.
 ```
 
-`helpers.js`, `modals.js` y `board-view.js` permanecen en la raíz porque son la superficie pública que importan los tests, el catálogo y el resto de módulos.
+`helpers.js`, `modals.js` y `board-view.js` permanecen en la raíz porque son la superficie pública que importan los tests y el resto de módulos.
 
 ## Convención de mixins
 
@@ -145,5 +145,5 @@ Los stubs de `obsidian` son mínimos por diseño: si una prueba necesita una API
 
 - Un archivo nuevo por responsabilidad nueva; no dejar crecer un módulo por conveniencia.
 - Los constructores de campos pesados de `CardModal` viven fuera de la clase como funciones `build*(modal, ...)`; la clase solo conserva delegados de una línea.
-- Lógica pura y reutilizable va a `helpers.js` (con entrada en el catálogo y pruebas); lógica pura exclusiva de los modales va a `src/modals/details-markdown.js` o `modal-ui.js`.
+- Lógica pura y reutilizable va a `src/helpers/` y se re-exporta en `helpers.js` (con pruebas en `helpers.test.js`); lógica pura exclusiva de los modales va a `src/modals/details-markdown.js` o `modal-ui.js`.
 - Nuevos métodos de `KanuxPlugin`/`BoardView` van al mixin de su responsabilidad (o a uno nuevo), nunca de vuelta al shell.
