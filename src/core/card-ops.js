@@ -36,14 +36,6 @@ function cloneChecklistsForDuplicate(checklists) {
   return normalizeChecklists(stripped, []);
 }
 
-function stripLeadingFrontmatterAndTitle(markdown) {
-  let body = String(markdown || "");
-  const fm = body.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/);
-  if (fm) body = body.slice(fm[0].length);
-  body = body.replace(/^#\s+.+(?:\r?\n){1,2}/, "");
-  return body.trim();
-}
-
 const cardOpsMethods = {
   async addCard(listId) {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
@@ -533,8 +525,8 @@ const cardOpsMethods = {
 
     const markdown = await this.app.vault.read(file);
     const parsed = parseCardMarkdown(markdown);
-    const hasDetailsSection = /^##\s+(?:Details|Detalles|Detaylar)\b/im.test(markdown);
-    const details = hasDetailsSection ? parsed.details : stripLeadingFrontmatterAndTitle(markdown);
+    // A note Kanux never wrote keeps all of its text as details; the writer only knows Details/Checklist.
+    const details = parsed.id ? parsed.details : foreignNoteDetails(markdown);
     const now = new Date().toISOString();
     const card = {
       id: parsed.id || uid("card"),
@@ -559,6 +551,7 @@ const cardOpsMethods = {
     this.diskSignatures.set(card.id, markdown);
     this.data.cards[card.id] = card;
     list.cardIds.unshift(card.id);
+    let linkedText;
     if (!this.applyingUndo) {
       const createdId = card.id;
       this.recordUndo(async () => {
@@ -566,11 +559,19 @@ const cardOpsMethods = {
           l.cardIds = l.cardIds.filter((id) => id !== createdId);
         }));
         delete this.data.cards[createdId];
+        this.diskSignatures.delete(createdId);
+        // Linking rewrote the note into card format; undo puts the original text back only while
+        // the note is still exactly what linking wrote. Not diskSignatures: a sync or opening the
+        // card moves that to whatever the user typed since, and undo would erase it.
+        const stillLinkedFile = this.app.vault.getAbstractFileByPath(file.path) === file;
+        if (stillLinkedFile && await this.app.vault.read(file) === linkedText) await this.app.vault.modify(file, markdown);
         await this.savePluginData();
         this.refreshViews();
       });
     }
-    await this.writeListCardFiles(list);
+    // Written on its own, to keep the exact text for undo; the rest of the list only moves down a place.
+    linkedText = await this.writeCardFile(card);
+    await this.writeListCardFiles(list, card.id);
     await this.savePluginData();
     this.refreshViews();
     return card.id;

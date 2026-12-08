@@ -248,11 +248,13 @@ const cardFileMethods = {
   },
 
   // Rewrite the .md of every card in a list so their `position` frontmatter
-  // matches the list's current order.
-  async writeListCardFiles(list) {
+  // matches the list's current order. `writtenCardId` is a card the caller has
+  // just written itself: a second write would land even if the first was held
+  // back because the note changed on disk.
+  async writeListCardFiles(list, writtenCardId) {
     for (const id of list.cardIds) {
       const c = this.data.cards[id];
-      if (c) await this.writeCardFile(c);
+      if (c && id !== writtenCardId) await this.writeCardFile(c);
     }
   },
 
@@ -272,6 +274,8 @@ const cardFileMethods = {
    *
    * Frontmatter stores board metadata. The Details and Checklist sections stay
    * as normal Markdown so users can edit card content directly in the vault.
+   *
+   * Returns the text it wrote, or nothing when it left the note as it was.
    */
   async writeCardFile(card, options = {}) {
     const board = this.findBoardForCard(card);
@@ -321,7 +325,7 @@ const cardFileMethods = {
       await this.ensureFolderExists(parentFolder(card.filePath));
       await this.app.vault.create(card.filePath, markdown);
       this.diskSignatures.set(card.id, markdown);
-      return;
+      return markdown;
     }
 
     let current = null;
@@ -355,6 +359,7 @@ const cardFileMethods = {
 
     await this.app.vault.modify(file, markdown);
     this.diskSignatures.set(card.id, markdown);
+    return markdown;
   },
 
   resolveChecklistItemFile(card, item) {

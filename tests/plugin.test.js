@@ -895,6 +895,7 @@ async function testLinkExistingNoteAsCardPreservesBodyAndPath() {
   const noteFile = { path: "Journal/Idea.md", basename: "Idea", extension: "md" };
   const plugin = createPlugin({ activeBoardId: board.id, boards: [board], cards: {} }, { [noteFile.path]: noteFile });
   plugin.app.vault.read = async () => "---\ntags: [idea]\n---\n\n# My Great Idea\n\nBody paragraph here.\n";
+  plugin.writeCardFile = async () => {};
   plugin.writeListCardFiles = async () => {};
 
   const cardId = await plugin.linkExistingNoteAsCard(noteFile, list.id);
@@ -1618,6 +1619,117 @@ async function testBug3ImportedPlainNoteKeepsItsWholeBody() {
   assert.strictEqual(plugin.data.cards["card-1"].details, "Ya era card");
 }
 
+function createLinkScenario(original) {
+  const list = { id: "list-1", title: "Todo", cardIds: [] };
+  const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [list] };
+  const file = noteFile("Diario/Idea.md");
+  const files = { Project: { path: "Project", children: [] }, [file.path]: file };
+  const contents = { [file.path]: original };
+  const plugin = createPlugin({ activeBoardId: board.id, boards: [board], cards: {} }, files);
+  useMemoryVault(plugin, files, contents);
+  return { plugin, list, file, contents };
+}
+
+const LINKED_NOTE = [
+  "---",
+  "aliases:",
+  "  - idea grande",
+  "tags: [idea]",
+  "cssclasses: [ancho]",
+  "---",
+  "",
+  "# Mi idea",
+  "",
+  "Texto antes de la sección.",
+  "",
+  "## Details",
+  "Dentro de detalles.",
+  "",
+  "## Referencias",
+  "- [[Otra nota]]",
+  "",
+].join("\n");
+
+// Bug 4 (0.5.0): linking a note rewrote it with only its tags and its Details
+// section, and undo did not give the file back.
+async function testBug4LinkingANoteKeepsItsFrontmatterAndBodyAndUndoRestoresIt() {
+  const { plugin, list, file, contents } = createLinkScenario(LINKED_NOTE);
+
+  const cardId = await plugin.linkExistingNoteAsCard(file, list.id);
+  const linked = contents[file.path];
+  assert.ok(linked.includes(`kanban-card-id: ${cardId}\n`));
+  for (const kept of [
+    "\naliases:\n  - idea grande\n",
+    "\ncssclasses: [ancho]\n",
+    "\"idea\"",
+    "Texto antes de la sección.\n\nDentro de detalles.\n\n## Referencias\n- [[Otra nota]]\n",
+  ]) {
+    assert.ok(linked.includes(kept), kept);
+  }
+  assert.strictEqual(linked.match(/^tags:/gm).length, 1);
+
+  await plugin.undoLast();
+  assert.strictEqual(contents[file.path], LINKED_NOTE);
+  assert.strictEqual(plugin.data.cards[cardId], undefined);
+  assert.deepStrictEqual(list.cardIds, []);
+}
+
+// Bug 4 (0.5.0): undo must not put old text over what the user wrote after linking.
+async function testBug4UndoOfLinkLeavesANoteEditedAfterwards() {
+  const { plugin, list, file, contents } = createLinkScenario(LINKED_NOTE);
+
+  const cardId = await plugin.linkExistingNoteAsCard(file, list.id);
+  const editedAfterLinking = `${contents[file.path]}\nEscrito después de vincular.\n`;
+  contents[file.path] = editedAfterLinking;
+
+  await plugin.undoLast();
+  assert.strictEqual(contents[file.path], editedAfterLinking);
+  assert.strictEqual(plugin.data.cards[cardId], undefined);
+}
+
+// Bug 4 (0.5.1): a sync, or opening the card, reads the edited note before the undo.
+// That must not make the edit look like something Kanux wrote.
+async function testBug4UndoOfLinkLeavesANoteEditedAndReadAgain() {
+  const readers = {
+    sync: (plugin) => plugin.syncBoardCardsFromFolder(plugin.data.boards[0]),
+    "open card": (plugin, card) => plugin.hydrateCardFromFile(card),
+  };
+  for (const [reader, readEditedNote] of Object.entries(readers)) {
+    const { plugin, list, file, contents } = createLinkScenario(LINKED_NOTE);
+
+    const cardId = await plugin.linkExistingNoteAsCard(file, list.id);
+    const editedAfterLinking = contents[file.path].replace("Dentro de detalles.", "Editado después de vincular.");
+    contents[file.path] = editedAfterLinking;
+    await readEditedNote(plugin, plugin.data.cards[cardId]);
+
+    await plugin.undoLast();
+    assert.strictEqual(contents[file.path], editedAfterLinking, reader);
+    assert.strictEqual(plugin.data.cards[cardId], undefined, reader);
+  }
+}
+
+// Bug 4 (0.5.1): the note changed while it was being linked, so linking left it alone
+// and undo has nothing of its own to take back.
+async function testBug4UndoOfLinkLeavesANoteThatChangedWhileLinking() {
+  const { plugin, list, file, contents } = createLinkScenario(LINKED_NOTE);
+  const editedWhileLinking = `${LINKED_NOTE}\nEscrito mientras se vinculaba.\n`;
+  // The editor saves the note right after linking has read it.
+  const read = plugin.app.vault.read;
+  plugin.app.vault.read = async (target) => {
+    plugin.app.vault.read = read;
+    const text = await read(target);
+    contents[file.path] = editedWhileLinking;
+    return text;
+  };
+  plugin.queueResync = () => {};
+
+  await plugin.linkExistingNoteAsCard(file, list.id);
+  assert.strictEqual(contents[file.path], editedWhileLinking);
+
+  await plugin.undoLast();
+  assert.strictEqual(contents[file.path], editedWhileLinking);
+}
+
 function createWrittenCardScenario() {
   const list = { id: "list-1", title: "Doing", color: "#3b82f6", cardIds: ["card-0", "card-1"] };
   const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [list] };
@@ -1774,6 +1886,10 @@ async function run() {
   await testCreateBoardFromListTemplateAndEmptyListsOption();
   await testSaveBoardListTemplateCommandAndSettingsManagement();
   await testBug3ImportedPlainNoteKeepsItsWholeBody();
+  await testBug4LinkingANoteKeepsItsFrontmatterAndBodyAndUndoRestoresIt();
+  await testBug4UndoOfLinkLeavesANoteEditedAfterwards();
+  await testBug4UndoOfLinkLeavesANoteEditedAndReadAgain();
+  await testBug4UndoOfLinkLeavesANoteThatChangedWhileLinking();
   await testWriteCardFileWritesANormalCardExactlyAsBefore();
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
