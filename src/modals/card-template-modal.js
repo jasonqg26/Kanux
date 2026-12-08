@@ -16,6 +16,7 @@ const {
   formatCardCode,
   iconButton,
   memberKey,
+  t,
   textButton,
   textLine,
 } = require("../helpers");
@@ -30,8 +31,6 @@ const {
 } = require("./member-picker-popover");
 const { confirmAction } = require("./prompt-modals");
 
-const BLANK_HINT = "Write [ ] wherever the card should be filled in — “As a [ ] I want [ ] so that [ ]”. The editor opens on the first one.";
-const NUMBER_HINT = "Each card takes the next code as it is made and keeps it through renames. The counter lives in this template; restart it any time from Manage templates. How the chip looks is set for the whole board in Customize.";
 const DEFAULT_PAD = 3;
 
 class CardTemplateModal extends Modal {
@@ -64,8 +63,13 @@ class CardTemplateModal extends Modal {
     const main = createElement("main", "ot-card-modal-main");
     main.append(this.buildDetailsField(), this.buildChecklistsField());
 
+    const teamMode = !this.plugin || typeof this.plugin.isTeamModeEnabled !== "function" || this.plugin.isTeamModeEnabled();
     const sidebar = createElement("aside", "ot-card-modal-sidebar");
-    sidebar.append(this.buildLabelsField(), this.buildMembersField(), this.buildNumberingField());
+    sidebar.append(
+      this.buildLabelsField(),
+      ...(teamMode ? [this.buildMembersField()] : []),
+      this.buildNumberingField()
+    );
 
     const body = createElement("div", "ot-card-modal-body");
     body.append(main, sidebar);
@@ -96,9 +100,9 @@ class CardTemplateModal extends Modal {
 
     this.titleInput = createElement("input", "ot-title-input");
     this.titleInput.type = "text";
-    this.titleInput.placeholder = "Bug report";
+    this.titleInput.placeholder = t("modals.template.titlePlaceholder");
     this.titleInput.value = this.template.title;
-    this.titleInput.setAttribute("aria-label", "Card title");
+    this.titleInput.setAttribute("aria-label", t("modals.template.titleAria"));
     this.titleInput.addEventListener("input", () => {
       this.template.title = this.titleInput.value;
       this.clearError();
@@ -127,9 +131,9 @@ class CardTemplateModal extends Modal {
       const list = this.plugin.findList(this.template.listId, this.board);
       const dot = createElement("span", "ot-mini-card-dot");
       if (list && list.color) dot.style.setProperty("--ot-mini-card-color", list.color);
-      const name = (list && list.title) || "Choose a list";
+      const name = (list && list.title) || t("modals.template.chooseList");
       pill.replaceChildren(dot, createElement("span", "", name));
-      pill.setAttribute("aria-label", `Destination list: ${name}`);
+      pill.setAttribute("aria-label", t("modals.template.destinationListAria", { name }));
     };
 
     pill.addEventListener("click", (event) => {
@@ -154,7 +158,7 @@ class CardTemplateModal extends Modal {
 
   buildLabelsField() {
     const field = createElement("div", "ot-field ot-label-editor");
-    field.append(createElement("span", "", "Labels"));
+    field.append(createElement("span", "", t("modals.template.labels")));
     const pills = createElement("div", "ot-selected-labels");
 
     const paint = () => {
@@ -163,15 +167,15 @@ class CardTemplateModal extends Modal {
         const pill = createElement("button", "ot-large-label-pill", label.name);
         pill.type = "button";
         pill.style.backgroundColor = label.color;
-        pill.title = "Remove label";
-        pill.setAttribute("aria-label", `Remove label ${label.name}`);
+        pill.title = t("modals.template.removeLabel");
+        pill.setAttribute("aria-label", t("modals.template.removeLabelAria", { name: label.name }));
         pill.addEventListener("click", () => {
           this.template.labels.splice(index, 1);
           paint();
         });
         pills.append(pill);
       });
-      const add = iconButton("plus", "Choose labels", () => {
+      const add = iconButton("plus", t("modals.template.chooseLabels"), () => {
         new LabelPickerModal(this.app, this.globalLabels, this.template.labels, (labels, selected) => {
           this.globalLabels = labels;
           this.template.labels = selected;
@@ -189,14 +193,14 @@ class CardTemplateModal extends Modal {
 
   buildMembersField() {
     const field = createElement("div", "ot-field");
-    field.append(createElement("span", "", "Members"));
+    field.append(createElement("span", "", t("modals.template.members")));
     const row = createElement("div", "ot-assignee-row");
 
     const paint = () => {
       row.replaceChildren();
       this.template.assignees.forEach((member, index) => {
         const chip = createElement("span", "ot-assignee-chip");
-        const remove = iconButton("x", `Remove ${member.name || member.email}`, () => {
+        const remove = iconButton("x", t("modals.template.removeMember", { name: member.name || member.email }), () => {
           this.template.assignees.splice(index, 1);
           paint();
         });
@@ -204,7 +208,7 @@ class CardTemplateModal extends Modal {
         chip.append(this.memberAvatar(member), createElement("span", "ot-assignee-name", member.name || member.email), remove);
         row.append(chip);
       });
-      const add = iconButton("plus", "Assign a member", (event) => this.showMemberMenu(event, paint));
+      const add = iconButton("plus", t("modals.template.assignMember"), (event) => this.showMemberMenu(event, paint));
       add.classList.add("ot-assignee-add");
       row.append(add);
     };
@@ -228,21 +232,21 @@ class CardTemplateModal extends Modal {
     toggle.name = "numbering";
     toggle.checked = !!this.template.numbering;
     toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-label", "Number each card");
+    toggle.setAttribute("aria-label", t("modals.template.numberEachCardAria"));
     const switchEl = createElement("span", "ot-switch");
     switchEl.append(toggle, createElement("span", "ot-switch-track"));
 
     // The heading is the switch's label, so the whole row toggles.
     const head = createElement("label", "ot-field-row ot-template-numbering-head");
-    head.append(createElement("span", "", "Numbering"), switchEl);
+    head.append(createElement("span", "", t("modals.template.numbering")), switchEl);
 
     // Built once: the caption row carries the way to Customize, and a repaint
     // must neither destroy that button nor re-announce it. Only the name line
     // is live, and it reads as one phrase.
     const caption = createElement("div", "ot-template-number-caption-row");
-    const customize = iconButton("palette", "Change the chip look in Customize", () => this.openCustomize());
+    const customize = iconButton("palette", t("modals.template.customizeChip"), () => this.openCustomize());
     customize.classList.add("ot-template-customize");
-    caption.append(createElement("span", "ot-template-number-caption", "Next card"), customize);
+    caption.append(createElement("span", "ot-template-number-caption", t("modals.template.nextCard")), customize);
     this.numberNameEl = createElement("div", "ot-template-number-name");
     this.numberNameEl.setAttribute("aria-live", "polite");
     this.numberNameEl.setAttribute("aria-atomic", "true");
@@ -250,7 +254,7 @@ class CardTemplateModal extends Modal {
     this.previewEl.append(caption, this.numberNameEl);
 
     const body = createElement("div", "ot-template-numbering-body");
-    body.append(this.previewEl, this.buildCodeParts(), createElement("span", "ot-template-hint", NUMBER_HINT));
+    body.append(this.previewEl, this.buildCodeParts(), createElement("span", "ot-template-hint", t("modals.template.numberHint")));
 
     const paint = () => {
       const on = toggle.checked;
@@ -270,14 +274,14 @@ class CardTemplateModal extends Modal {
   buildCodeParts() {
     const boxes = createElement("div", "ot-template-number-boxes");
     boxes.append(
-      this.buildNumberBox("Prefix", "prefix"),
-      this.buildChoiceBox("Separator", "separator", CODE_SEPARATORS.map((separator) => ({
+      this.buildNumberBox(t("modals.template.prefix"), "prefix"),
+      this.buildChoiceBox(t("modals.template.separator"), "separator", CODE_SEPARATORS.map((separator) => ({
         value: separator.id,
-        text: separator.char || "None",
+        text: separator.char || t("numbering.sep.none"),
         label: separator.label,
       }))),
-      this.buildNumberBox("Next number", "next"),
-      this.buildChoiceBox("Digits", "pad", Array.from({ length: MAX_NUMBER_PAD }, (_, index) => ({
+      this.buildNumberBox(t("modals.template.nextNumber"), "next"),
+      this.buildChoiceBox(t("modals.template.digits"), "pad", Array.from({ length: MAX_NUMBER_PAD }, (_, index) => ({
         value: String(index + 1),
         text: String(index + 1),
       }))),
@@ -346,7 +350,7 @@ class CardTemplateModal extends Modal {
     // chip the board uses — never inside the title, which a rename would take.
     this.numberNameEl.replaceChildren(
       cardCodeChip(code, this.plugin.getBoardAppearance(this.board.id).codes),
-      createElement("span", "", this.template.title || "Untitled card"),
+      createElement("span", "", this.template.title || t("core.untitledCard")),
     );
   }
 
@@ -391,14 +395,14 @@ class CardTemplateModal extends Modal {
 
   buildDetailsField() {
     const field = createElement("div", "ot-field");
-    field.append(createElement("span", "", "Description"));
+    field.append(createElement("span", "", t("modals.template.description")));
     const input = createElement("textarea", "ot-textarea ot-template-details");
     input.rows = 6;
-    input.placeholder = "As a [ ] I want [ ] so that [ ]";
+    input.placeholder = t("modals.template.descriptionPlaceholder");
     input.value = this.template.details;
-    input.setAttribute("aria-label", "Description");
+    input.setAttribute("aria-label", t("modals.template.description"));
     input.addEventListener("input", () => { this.template.details = input.value; });
-    field.append(input, createElement("span", "ot-template-hint", BLANK_HINT));
+    field.append(input, createElement("span", "ot-template-hint", t("modals.template.blankHint")));
     return field;
   }
 
@@ -409,13 +413,13 @@ class CardTemplateModal extends Modal {
 
     const paint = () => {
       groups.replaceChildren();
-      if (!this.template.checklists.length) groups.append(createElement("span", "ot-empty-text", "No checklists yet"));
+      if (!this.template.checklists.length) groups.append(createElement("span", "ot-empty-text", t("modals.template.noChecklists")));
       this.template.checklists.forEach((group, index) => groups.append(this.buildChecklistGroup(group, index, paint)));
     };
 
-    const add = iconButton("plus", "Add checklist", () => {
+    const add = iconButton("plus", t("modals.template.addChecklist"), () => {
       this.template.checklists.push({
-        title: `Checklist ${this.template.checklists.length + 1}`,
+        title: t("modals.template.checklistDefault", { index: this.template.checklists.length + 1 }),
         color: LIST_COLORS[this.template.checklists.length % LIST_COLORS.length],
         description: "",
         dependencies: [],
@@ -424,7 +428,7 @@ class CardTemplateModal extends Modal {
       paint();
     });
     add.classList.add("ot-dependency-add");
-    header.append(createElement("span", "", "Checklists"), add);
+    header.append(createElement("span", "", t("modals.template.checklists")), add);
 
     paint();
     field.append(header, groups);
@@ -441,22 +445,22 @@ class CardTemplateModal extends Modal {
     const name = createElement("input", "ot-checklist-name");
     name.type = "text";
     name.value = group.title;
-    name.setAttribute("aria-label", "Checklist name");
+    name.setAttribute("aria-label", t("modals.template.checklistNameAria"));
     name.addEventListener("input", () => { group.title = name.value; });
 
     const color = createElement("button", "ot-checklist-color");
     color.type = "button";
-    color.title = "Choose checklist color";
-    color.setAttribute("aria-label", "Choose checklist color");
+    color.title = t("modals.template.chooseChecklistColor");
+    color.setAttribute("aria-label", t("modals.template.chooseChecklistColor"));
     color.style.backgroundColor = group.color;
     color.addEventListener("click", () => {
-      new ListColorModal(this.app, group.title || "Checklist", group.color, (picked) => {
+      new ListColorModal(this.app, group.title || t("modals.listColor.kindChecklist"), group.color, (picked) => {
         group.color = cleanColor(picked) || group.color;
         repaintGroups();
-      }, "Checklist").open();
+      }, t("modals.listColor.kindChecklist")).open();
     });
 
-    const remove = iconButton("trash", "Remove checklist", () => {
+    const remove = iconButton("trash", t("modals.template.removeChecklist"), () => {
       this.template.checklists.splice(index, 1);
       repaintGroups();
     });
@@ -476,18 +480,18 @@ class CardTemplateModal extends Modal {
         const row = createElement("div", "ot-template-item");
         const input = createElement("input", "ot-input");
         input.type = "text";
-        input.placeholder = "Checklist item";
+        input.placeholder = t("modals.template.checklistItemPlaceholder");
         input.value = item.text;
-        input.setAttribute("aria-label", "Checklist item");
+        input.setAttribute("aria-label", t("modals.template.checklistItemPlaceholder"));
         input.addEventListener("input", () => { item.text = input.value; });
-        const remove = iconButton("x", "Remove item", () => {
+        const remove = iconButton("x", t("modals.template.removeItem"), () => {
           group.items.splice(index, 1);
           paint();
         });
         row.append(input, remove);
         wrap.append(row);
       });
-      wrap.append(textButton("plus", "Add item", () => {
+      wrap.append(textButton("plus", t("modals.template.addItem"), () => {
         group.items.push({ text: "", done: false, filePath: "", assignee: null });
         paint();
         const inputs = wrap.querySelectorAll("input");
@@ -501,8 +505,8 @@ class CardTemplateModal extends Modal {
 
   buildActions() {
     const actions = createElement("div", "ot-modal-actions");
-    const cancel = createElement("button", "", "Cancel");
-    const save = createElement("button", "mod-cta ot-save-button", "Create template");
+    const cancel = createElement("button", "", t("modals.common.cancel"));
+    const save = createElement("button", "mod-cta ot-save-button", t("modals.template.createTemplate"));
     cancel.type = "button";
     save.type = "button";
     addButtonIcon(cancel, "x");
@@ -529,8 +533,8 @@ class CardTemplateModal extends Modal {
       this.close();
       return;
     }
-    confirmAction(this.app, "Discard template", "Discard this template? Nothing you filled in is saved yet.", {
-      confirmText: "Discard",
+    confirmAction(this.app, t("modals.template.discardTitle"), t("modals.template.discardMessage"), {
+      confirmText: t("modals.template.discardConfirm"),
       confirmIcon: "trash-2",
       warning: "",
     }).then((discard) => {
@@ -557,7 +561,7 @@ class CardTemplateModal extends Modal {
     if (this.saving) return;
     const title = textLine(this.template.title);
     if (!title) {
-      this.showError("Give the template a card title.");
+      this.showError(t("modals.template.missingTitleError"));
       return;
     }
 
@@ -571,12 +575,12 @@ class CardTemplateModal extends Modal {
         title,
         checklists: this.template.checklists.filter((group) => textLine(group.title) || group.items.length),
       });
-      new Notice(`Template “${title}” created.`);
+      new Notice(t("modals.template.createdNotice", { title }));
       this.close();
       if (this.onSaved) this.onSaved();
     } catch (error) {
       console.error(error);
-      new Notice("Could not create the template. The board folder may be read-only.");
+      new Notice(t("modals.template.createFailedNotice"));
       this.saving = false;
       button.disabled = false;
     }

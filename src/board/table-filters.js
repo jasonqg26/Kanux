@@ -1,9 +1,9 @@
 const { setIcon } = require("obsidian");
 
-// Table view filtering: per-board filter state, the controls row, the
+// Board and table filtering: per-board filter state, the controls row, the
 // search/sort predicates, and the shared anchored popover used by the pickers.
-const { addButtonIcon, checklistItems, createElement, labelKey } = require("../helpers");
-const { closeMemberPickerPopover } = require("../modals");
+const { addButtonIcon, checklistItems, createElement, getLocale, labelKey, matchesDateFilter, memberKey, t } = require("../helpers");
+const { buildMemberAvatarElement, closeMemberPickerPopover } = require("../modals");
 
 const tableFilterMethods = {
   getTableState(board) {
@@ -13,65 +13,166 @@ const tableFilterMethods = {
       completion: "all",
       sort: "board",
       labelKeys: [],
+      memberKeys: [],
+      dateFilter: "all",
+      archived: "active",
+      boardFiltersOpen: false,
     };
     if (state.listId !== "all" && !board.lists.some((list) => list.id === state.listId)) state.listId = "all";
     if (!Array.isArray(state.labelKeys)) state.labelKeys = [];
+    if (!Array.isArray(state.memberKeys)) state.memberKeys = [];
+    if (!state.dateFilter) state.dateFilter = "all";
+    if (!state.archived) state.archived = "active";
     this.tableStates.set(board.id, state);
     return state;
+  },
+
+  isTeamMode() {
+    return !this.plugin || typeof this.plugin.isTeamModeEnabled !== "function" || this.plugin.isTeamModeEnabled();
+  },
+
+  activeFilterCount(state) {
+    if (!state) return 0;
+    let count = 0;
+    if (state.query && String(state.query).trim()) count += 1;
+    if (state.listId && state.listId !== "all") count += 1;
+    if (state.completion && state.completion !== "all") count += 1;
+    if (state.labelKeys && state.labelKeys.length) count += 1;
+    if (this.isTeamMode() && state.memberKeys && state.memberKeys.length) count += 1;
+    if (state.dateFilter && state.dateFilter !== "all") count += 1;
+    if (state.archived && state.archived !== "active") count += 1;
+    return count;
   },
 
   collectTableData(board, state) {
     const rows = [];
     const labelsByKey = new Map();
+    const membersByKey = new Map();
+    const vaultMembers = typeof this.plugin.getVaultMembers === "function" ? this.plugin.getVaultMembers() : [];
+    vaultMembers.forEach((member) => {
+      const key = memberKey(member);
+      if (key) membersByKey.set(key, member);
+    });
     board.lists.forEach((list) => {
       (list.cardIds || []).forEach((cardId) => {
         const card = this.plugin.data.cards[cardId];
         if (!card) return;
         rows.push({ card, list, boardOrder: rows.length });
         (card.labels || []).forEach((label) => labelsByKey.set(labelKey(label), label));
+        (card.assignees || []).forEach((assignee) => {
+          const key = memberKey(assignee);
+          if (key && !membersByKey.has(key)) membersByKey.set(key, assignee);
+        });
       });
     });
 
     const availableLabelKeys = new Set(labelsByKey.keys());
     state.labelKeys = state.labelKeys.filter((key) => availableLabelKeys.has(key));
     const availableLabels = Array.from(labelsByKey.values())
-      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" }));
-    return { rows, availableLabels };
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), getLocale(), { sensitivity: "base" }));
+
+    state.memberKeys = state.memberKeys.filter((key) => key === "__unassigned__" || membersByKey.has(key));
+    const availableMembers = Array.from(membersByKey.values())
+      .sort((a, b) => String(a.name || a.email || "").localeCompare(String(b.name || b.email || ""), getLocale(), { sensitivity: "base" }));
+    return { rows, availableLabels, availableMembers };
   },
 
-  buildTableControls({ board, state, availableLabels, onChange }) {
+  buildTableControls({ board, state, availableLabels, availableMembers = [], onChange, showListAndSort = true }) {
     const element = createElement("div", "ot-table-controls");
     const search = this.buildTableSearch(state.query);
-    const listFilter = this.buildTableSelect(
-      "Filter cards by list",
-      [{ label: "All lists", value: "all" }, ...board.lists.map((list) => ({ label: list.title, value: list.id }))],
-      state.listId
-    );
-    const completionFilter = this.buildTableSelect("Filter by completion", [
-      { label: "All cards", value: "all" },
-      { label: "Open cards", value: "open" },
-      { label: "Completed cards", value: "completed" },
+    const completionFilter = this.buildTableSelect(t("filters.completionAria"), [
+      { label: t("filters.completionAll"), value: "all" },
+      { label: t("filters.completionOpen"), value: "open" },
+      { label: t("filters.completionCompleted"), value: "completed" },
     ], state.completion);
-    const sort = this.buildTableSelect("Sort cards", [
-      { label: "Board order", value: "board" },
-      { label: "Title A–Z", value: "title" },
-      { label: "Due soon", value: "due" },
-      { label: "Recently updated", value: "updated" },
-    ], state.sort);
+    const dateFilter = this.buildTableSelect(t("filters.dueAria"), [
+      { label: t("filters.dueAll"), value: "all" },
+      { label: t("filters.dueOverdue"), value: "overdue" },
+      { label: t("filters.dueToday"), value: "today" },
+      { label: t("filters.dueWeek"), value: "week" },
+      { label: t("filters.dueNone"), value: "no-date" },
+    ], state.dateFilter);
+    const archivedFilter = this.buildTableSelect(t("filters.archivedAria"), [
+      { label: t("filters.archivedActive"), value: "active" },
+      { label: t("filters.archivedOnly"), value: "archived" },
+      { label: t("filters.archivedAll"), value: "all" },
+    ], state.archived);
     const labelFilter = this.buildTableLabelFilterButton(availableLabels, state, onChange);
+    const memberFilter = this.buildTableMemberFilterButton(availableMembers, state, onChange);
     const summary = createElement("span", "ot-table-summary");
-    const clear = createElement("button", "ot-text-button ot-button-with-icon ot-table-clear", "Clear filters");
+    const clear = createElement("button", "ot-text-button ot-button-with-icon ot-table-clear", t("filters.clearFilters"));
     clear.type = "button";
     addButtonIcon(clear, "x");
 
+    const controls = { search: search.input, completionFilter, dateFilter, archivedFilter };
     this.bindTableControl({ control: search.input, eventName: "input", state, stateKey: "query", onChange });
-    this.bindTableControl({ control: listFilter, eventName: "change", state, stateKey: "listId", onChange });
     this.bindTableControl({ control: completionFilter, eventName: "change", state, stateKey: "completion", onChange });
-    this.bindTableControl({ control: sort, eventName: "change", state, stateKey: "sort", onChange });
-    const controls = { search: search.input, listFilter, completionFilter, sort };
+    this.bindTableControl({ control: dateFilter, eventName: "change", state, stateKey: "dateFilter", onChange });
+    this.bindTableControl({ control: archivedFilter, eventName: "change", state, stateKey: "archived", onChange });
+
+    element.append(search.element);
+    if (showListAndSort) {
+      const listFilter = this.buildTableSelect(
+        t("filters.listAria"),
+        [{ label: t("filters.listAll"), value: "all" }, ...board.lists.map((list) => ({ label: list.title, value: list.id }))],
+        state.listId
+      );
+      this.bindTableControl({ control: listFilter, eventName: "change", state, stateKey: "listId", onChange });
+      controls.listFilter = listFilter;
+      element.append(listFilter);
+    }
+    element.append(completionFilter, dateFilter, archivedFilter);
+    if (showListAndSort) {
+      const sort = this.buildTableSelect(t("filters.sortAria"), [
+        { label: t("filters.sortBoard"), value: "board" },
+        { label: t("filters.sortTitle"), value: "title" },
+        { label: t("filters.sortDue"), value: "due" },
+        { label: t("filters.sortUpdated"), value: "updated" },
+      ], state.sort);
+      this.bindTableControl({ control: sort, eventName: "change", state, stateKey: "sort", onChange });
+      controls.sort = sort;
+      element.append(sort);
+    }
     clear.addEventListener("click", () => this.resetTableFilters(state, controls, onChange));
-    element.append(search.element, listFilter, completionFilter, sort, labelFilter.button, summary, clear);
-    return { element, summary, clear, syncLabelFilter: labelFilter.sync };
+    element.append(labelFilter.button);
+    if (this.isTeamMode()) element.append(memberFilter.button);
+    element.append(summary, clear);
+    return {
+      element,
+      summary,
+      clear,
+      syncLabelFilter: labelFilter.sync,
+      syncMemberFilter: memberFilter.sync,
+    };
+  },
+
+  buildBoardFilterBar(board, onFilterChange) {
+    const state = this.getTableState(board);
+    const { rows, availableLabels, availableMembers } = this.collectTableData(board, state);
+    const bar = createElement("div", "ot-board-filters");
+    let controls = null;
+    const syncSummary = () => {
+      const activeCount = this.activeFilterCount(state);
+      const visible = this.filterAndSortTableRows(rows, { ...state, listId: "all", sort: "board" }).length;
+      controls.summary.textContent = t("filters.boardSummary", { visible, total: rows.length });
+      controls.clear.disabled = activeCount === 0;
+      controls.syncLabelFilter();
+      controls.syncMemberFilter();
+    };
+    controls = this.buildTableControls({
+      board,
+      state,
+      availableLabels,
+      availableMembers,
+      showListAndSort: false,
+      onChange: () => {
+        syncSummary();
+        onFilterChange();
+      },
+    });
+    syncSummary();
+    bar.append(controls.element);
+    return bar;
   },
 
   buildTableSearch(value) {
@@ -80,7 +181,7 @@ const tableFilterMethods = {
     try { setIcon(icon, "search"); } catch (error) { icon.textContent = ""; }
     const input = createElement("input", "ot-table-search-input");
     input.type = "search";
-    input.placeholder = "Search cards, lists, labels, descriptions or checklist tasks...";
+    input.placeholder = t("filters.searchPlaceholder");
     input.value = value;
     element.append(icon, input);
     return { element, input };
@@ -94,16 +195,16 @@ const tableFilterMethods = {
     return select;
   },
 
-  buildTableLabelFilterButton(availableLabels, state, onChange) {
+  buildFilterBadgeButton({ icon, label, title, getCount, disabled, onOpen }) {
     const button = createElement("button", "ot-text-button ot-button-with-icon ot-table-label-filter");
     button.type = "button";
-    button.title = "Filter cards by label";
-    button.disabled = !availableLabels.length;
-    addButtonIcon(button, "tags");
+    button.title = title;
+    button.disabled = !!disabled;
+    addButtonIcon(button, icon);
     const countElement = createElement("span", "ot-table-label-filter-count");
-    button.append(createElement("span", "", "Labels"), countElement);
+    button.append(createElement("span", "", label), countElement);
     const sync = () => {
-      const count = state.labelKeys.length;
+      const count = getCount();
       button.classList.toggle("is-active", count > 0);
       countElement.textContent = count ? String(count) : "";
       countElement.hidden = !count;
@@ -111,11 +212,38 @@ const tableFilterMethods = {
     };
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.openTableLabelFilter({ anchor: button, availableLabels, state, onChange });
-      sync();
+      onOpen(button, sync);
     });
     sync();
     return { button, sync };
+  },
+
+  buildTableLabelFilterButton(availableLabels, state, onChange) {
+    return this.buildFilterBadgeButton({
+      icon: "tags",
+      label: t("filters.labelsButton"),
+      title: t("filters.labelsTitle"),
+      getCount: () => state.labelKeys.length,
+      disabled: !availableLabels.length,
+      onOpen: (button, sync) => {
+        this.openTableLabelFilter({ anchor: button, availableLabels, state, onChange });
+        sync();
+      },
+    });
+  },
+
+  buildTableMemberFilterButton(availableMembers, state, onChange) {
+    return this.buildFilterBadgeButton({
+      icon: "users",
+      label: t("filters.membersButton"),
+      title: t("filters.membersTitle"),
+      getCount: () => (state.memberKeys ? state.memberKeys.length : 0),
+      disabled: false,
+      onOpen: (button, sync) => {
+        this.openTableMemberFilter({ anchor: button, availableMembers, state, onChange });
+        sync();
+      },
+    });
   },
 
   bindTableControl({ control, eventName, state, stateKey, onChange }) {
@@ -126,11 +254,22 @@ const tableFilterMethods = {
   },
 
   resetTableFilters(state, controls, onChange) {
-    Object.assign(state, { query: "", listId: "all", completion: "all", sort: "board", labelKeys: [] });
+    Object.assign(state, {
+      query: "",
+      listId: "all",
+      completion: "all",
+      sort: "board",
+      labelKeys: [],
+      memberKeys: [],
+      dateFilter: "all",
+      archived: "active",
+    });
     controls.search.value = "";
-    controls.listFilter.value = "all";
+    if (controls.listFilter) controls.listFilter.value = "all";
     controls.completionFilter.value = "all";
-    controls.sort.value = "board";
+    if (controls.dateFilter) controls.dateFilter.value = "all";
+    if (controls.archivedFilter) controls.archivedFilter.value = "active";
+    if (controls.sort) controls.sort.value = "board";
     onChange();
     controls.search.focus();
   },
@@ -149,10 +288,21 @@ const tableFilterMethods = {
   },
 
   tableRowMatches({ card, list }, state, queryTerms) {
+    const archivedMode = state.archived || "active";
+    if (archivedMode === "active" && card.archived) return false;
+    if (archivedMode === "archived" && !card.archived) return false;
     if (state.listId !== "all" && list.id !== state.listId) return false;
     if (state.completion === "open" && card.completed) return false;
     if (state.completion === "completed" && !card.completed) return false;
     if (state.labelKeys.length && !(card.labels || []).some((label) => state.labelKeys.includes(labelKey(label)))) return false;
+    if (this.isTeamMode() && state.memberKeys && state.memberKeys.length) {
+      const cardKeys = (card.assignees || []).map((a) => memberKey(a)).filter(Boolean);
+      const wantsUnassigned = state.memberKeys.includes("__unassigned__");
+      const matchesMember = (wantsUnassigned && !cardKeys.length)
+        || cardKeys.some((key) => state.memberKeys.includes(key));
+      if (!matchesMember) return false;
+    }
+    if (state.dateFilter && state.dateFilter !== "all" && !matchesDateFilter(card, state.dateFilter)) return false;
     if (!queryTerms.length) return true;
     const searchable = [
       card.code,
@@ -169,7 +319,7 @@ const tableFilterMethods = {
 
   sortTableRows(rows, sortMode) {
     if (sortMode === "title") {
-      return rows.sort((a, b) => a.card.title.localeCompare(b.card.title, undefined, { sensitivity: "base" }));
+      return rows.sort((a, b) => a.card.title.localeCompare(b.card.title, getLocale(), { sensitivity: "base" }));
     }
     if (sortMode === "due") {
       return rows.sort((a, b) => (a.card.dueDate || "9999-12-31").localeCompare(b.card.dueDate || "9999-12-31") || a.boardOrder - b.boardOrder);
@@ -182,7 +332,7 @@ const tableFilterMethods = {
 
   openTableLabelFilter({ anchor, availableLabels, state, onChange }) {
     this.openTablePopover(anchor, (popover) => {
-      const elements = this.buildTableLabelFilterPopover(popover);
+      const elements = this.buildTableFilterPopover(popover, t("filters.searchLabels"));
       const context = { elements, availableLabels, state, onChange, rerender: null };
       const renderOptions = () => this.renderTableLabelFilterOptions(context);
       context.rerender = renderOptions;
@@ -197,16 +347,72 @@ const tableFilterMethods = {
     });
   },
 
-  buildTableLabelFilterPopover(popover) {
+  openTableMemberFilter({ anchor, availableMembers, state, onChange }) {
+    this.openTablePopover(anchor, (popover) => {
+      const elements = this.buildTableFilterPopover(popover, t("filters.searchMembers"));
+      const renderOptions = () => {
+        const query = this.normalizeTableSearch(elements.search.value).trim();
+        const matches = availableMembers.filter((m) => {
+          const text = `${m.name || ""} ${m.email || ""}`;
+          return !query || this.normalizeTableSearch(text).includes(query);
+        });
+        elements.options.replaceChildren();
+        const unassignedLabel = t("filters.unassigned");
+        if (!query || this.normalizeTableSearch(unassignedLabel).includes(query) || "unassigned".includes(query)) {
+          const icon = createElement("span", "ot-member-filter-unassigned");
+          try { setIcon(icon, "user-x"); } catch (error) { icon.textContent = "-"; }
+          const row = this.popoverRow(icon, unassignedLabel, state.memberKeys.includes("__unassigned__"));
+          row.addEventListener("click", () => {
+            state.memberKeys = state.memberKeys.includes("__unassigned__")
+              ? state.memberKeys.filter((k) => k !== "__unassigned__")
+              : [...state.memberKeys, "__unassigned__"];
+            onChange();
+            renderOptions();
+          });
+          elements.options.append(row);
+        }
+        matches.slice(0, 80).forEach((member) => {
+          const key = memberKey(member);
+          const avatar = buildMemberAvatarElement(this.plugin, member);
+          const row = this.popoverRow(avatar, member.name || member.email, state.memberKeys.includes(key));
+          row.addEventListener("click", () => {
+            state.memberKeys = state.memberKeys.includes(key)
+              ? state.memberKeys.filter((item) => item !== key)
+              : [...state.memberKeys, key];
+            onChange();
+            renderOptions();
+          });
+          elements.options.append(row);
+        });
+        elements.resultCount.textContent = t("filters.countLabel", {
+          count: matches.length,
+          unit: matches.length === 1 ? t("filters.memberOne") : t("filters.memberMany"),
+        });
+        elements.limitNote.textContent = matches.length > 80 ? t("filters.limitNote", { total: matches.length }) : "";
+        elements.limitNote.hidden = matches.length <= 80;
+        elements.clear.disabled = !state.memberKeys.length;
+      };
+      elements.search.addEventListener("input", renderOptions);
+      elements.clear.addEventListener("click", () => {
+        state.memberKeys = [];
+        onChange();
+        renderOptions();
+      });
+      renderOptions();
+      window.setTimeout(() => elements.search.focus(), 0);
+    });
+  },
+
+  buildTableFilterPopover(popover, placeholder = t("filters.searchDefault")) {
     popover.classList.add("ot-label-filter-popover");
     const header = createElement("div", "ot-label-filter-header");
     const search = createElement("input", "ot-label-filter-search");
     search.type = "search";
-    search.placeholder = "Search labels...";
-    search.setAttribute("aria-label", "Search labels");
+    search.placeholder = placeholder;
+    search.setAttribute("aria-label", placeholder);
     const meta = createElement("div", "ot-label-filter-meta");
     const resultCount = createElement("span");
-    const clear = createElement("button", "ot-text-button", "Clear");
+    const clear = createElement("button", "ot-text-button", t("filters.clear"));
     clear.type = "button";
     meta.append(resultCount, clear);
     header.append(search, meta);
@@ -234,9 +440,12 @@ const tableFilterMethods = {
       });
       elements.options.append(row);
     });
-    if (!matches.length) elements.options.append(createElement("div", "ot-popover-empty", "No matching labels"));
-    elements.resultCount.textContent = `${matches.length} ${matches.length === 1 ? "label" : "labels"}`;
-    elements.limitNote.textContent = matches.length > 80 ? `Showing 80 of ${matches.length}. Refine the search to see more.` : "";
+    if (!matches.length) elements.options.append(createElement("div", "ot-popover-empty", t("filters.noMatchingLabels")));
+    elements.resultCount.textContent = t("filters.countLabel", {
+      count: matches.length,
+      unit: matches.length === 1 ? t("filters.labelOne") : t("filters.labelMany"),
+    });
+    elements.limitNote.textContent = matches.length > 80 ? t("filters.limitNote", { total: matches.length }) : "";
     elements.limitNote.hidden = matches.length <= 80;
     elements.clear.disabled = !state.labelKeys.length;
   },

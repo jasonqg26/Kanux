@@ -2,20 +2,24 @@ const { FuzzySuggestModal, Notice, PluginSettingTab, Setting } = require("obsidi
 
 // Settings tab for board access, members, sync, preferences, and version info.
 const {
+  LIST_COLORS,
   cleanColor,
+  cleanWipLimit,
   createElement,
   isImagePath,
   memberKey,
+  normalizeLanguageSetting,
   pickMemberColor,
+  t,
   textLine,
 } = require("../helpers");
-const { buildMemberAvatarElement } = require("../modals");
+const { TextPromptModal, VaultFolderSuggestModal, buildMemberAvatarElement, confirmAction } = require("../modals");
 
 class VaultImageSuggestModal extends FuzzySuggestModal {
   constructor(app, onChoose) {
     super(app);
     this.onChoose = onChoose;
-    this.setPlaceholder("Choose an image from the vault");
+    this.setPlaceholder(t("settings.imageSuggest.placeholder"));
   }
 
   getItems() {
@@ -64,9 +68,9 @@ class KanuxSettingTab extends PluginSettingTab {
           background: { type: "image", imageSource: "plugin", imagePath, imageFit: "contain" },
         });
         this.redisplayPreservingScroll();
-        new Notice("Background image imported into Kanux's private data folder.");
+        new Notice(t("settings.background.importedNotice"));
       } catch (error) {
-        new Notice(error && error.message ? error.message : "The background image could not be imported.");
+        new Notice(error && error.message ? error.message : t("settings.background.importFailedNotice"));
       }
     }, { once: true });
     input.click();
@@ -80,21 +84,36 @@ class KanuxSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Kanux").setHeading();
     containerEl.createEl("p", {
       text: this.plugin.isSyncDeckEnabled()
-        ? "Trello-style boards backed by Markdown card notes — with a table view, labels, dates, checklists, members, and optional cloud collaboration."
-        : "Trello-style boards backed by Markdown card notes — with a table view, labels, dates, checklists, and vault members.",
+        ? t("settings.intro.withSyncDeck")
+        : t("settings.intro.withoutSyncDeck"),
     });
 
+    new Setting(containerEl)
+      .setName(t("settings.language.name"))
+      .setDesc(t("settings.language.desc"))
+      .addDropdown((dropdown) => dropdown
+        .addOption("auto", t("settings.language.auto"))
+        .addOption("en", t("settings.language.en"))
+        .addOption("es", t("settings.language.es"))
+        .setValue(normalizeLanguageSetting(this.plugin.data && this.plugin.data.language))
+        .onChange(async (value) => {
+          await this.plugin.setLanguage(value);
+          this.redisplayPreservingScroll();
+        }));
+
     // ---- Board ----
-    new Setting(containerEl).setName("Board").setHeading();
+    new Setting(containerEl).setName(t("settings.section.board")).setHeading();
 
     new Setting(containerEl)
-      .setName("Open Kanux")
-      .setDesc("Open the board / table view.")
-      .addButton((button) => button.setButtonText("Open").setCta().onClick(() => this.plugin.activateView()));
+      .setName(t("settings.openKanux.name"))
+      .setDesc(t("settings.openKanux.desc"))
+      .addButton((button) => button.setButtonText(t("settings.openKanux.button")).setCta().onClick(() => this.plugin.activateView()));
+
+    this.renderDefaultBoardsFolderSetting(containerEl);
 
     new Setting(containerEl)
-      .setName("Start new boards with To do / Doing / Done")
-      .setDesc("New boards come with three ready-made lists (grey, blue, green). Turn off to start empty.")
+      .setName(t("settings.seedDefaultLists.name"))
+      .setDesc(t("settings.seedDefaultLists.desc"))
       .addToggle((toggle) => toggle
         .setValue(this.plugin.data.seedDefaultLists !== false)
         .onChange(async (value) => {
@@ -102,9 +121,11 @@ class KanuxSettingTab extends PluginSettingTab {
           await this.plugin.savePluginData();
         }));
 
+    this.renderListTemplatesSetting(containerEl);
+
     new Setting(containerEl)
-      .setName("Completion sound")
-      .setDesc("Play a short sound when a card is marked complete.")
+      .setName(t("settings.completionSound.name"))
+      .setDesc(t("settings.completionSound.desc"))
       .addToggle((toggle) => toggle
         .setValue(this.plugin.data.completionSound !== false)
         .onChange(async (value) => {
@@ -112,23 +133,33 @@ class KanuxSettingTab extends PluginSettingTab {
           await this.plugin.savePluginData();
         }));
 
+    new Setting(containerEl)
+      .setName(t("settings.teamMode.name"))
+      .setDesc(t("settings.teamMode.desc"))
+      .addToggle((toggle) => toggle
+        .setValue(this.plugin.isTeamModeEnabled())
+        .onChange(async (value) => {
+          await this.plugin.setTeamModeEnabled(value);
+          this.redisplayPreservingScroll();
+        }));
+
     // Local note discovery is independent from the optional cloud integration.
     new Setting(containerEl)
-      .setName("Re-import card notes")
-      .setDesc("Pull in Markdown cards added or edited outside the board.")
+      .setName(t("settings.reimport.name"))
+      .setDesc(t("settings.reimport.desc"))
       .addButton((button) => button
-        .setButtonText("Re-import")
+        .setButtonText(t("settings.reimport.button"))
         .onClick(async () => {
           await this.plugin.syncCardsFromFolder();
           this.plugin.refreshViews();
-          new Notice("Card notes re-imported.");
+          new Notice(t("settings.reimport.notice"));
         }));
 
-    this.renderMembers(containerEl);
+    if (this.plugin.isTeamModeEnabled()) this.renderMembers(containerEl);
 
     new Setting(containerEl)
-      .setName("Cloud sync and collaboration")
-      .setDesc("Show optional Sync Deck cloud sync, live presence, and card edit locks.")
+      .setName(t("settings.cloudSync.name"))
+      .setDesc(t("settings.cloudSync.desc"))
       .addToggle((toggle) => toggle
         .setValue(this.plugin.isSyncDeckEnabled())
         .onChange(async (value) => {
@@ -142,243 +173,146 @@ class KanuxSettingTab extends PluginSettingTab {
     }
 
     // ---- Sync & collaboration ----
-    new Setting(containerEl).setName("Sync & collaboration").setHeading();
+    new Setting(containerEl).setName(t("settings.section.syncCollaboration")).setHeading();
 
     const hasSyncDeck = !!this.plugin.getSyncDeckPlugin();
     new Setting(containerEl)
       .setName("Sync Deck")
       .setDesc(hasSyncDeck
-        ? "Installed. Your boards sync across devices and teammates in real time, with live presence and per-card members."
-        : "Install Sync Deck to sync boards across your devices, collaborate live with presence, and assign members to cards.")
+        ? t("settings.syncDeck.installedDesc")
+        : t("settings.syncDeck.notInstalledDesc"))
       .addButton((button) => button
-        .setButtonText(hasSyncDeck ? "Open Sync Deck" : "Get Sync Deck")
+        .setButtonText(hasSyncDeck ? t("settings.syncDeck.openButton") : t("settings.syncDeck.getButton"))
         .setCta()
         .onClick(() => this.plugin.openSyncDeck()));
 
     this.renderAbout(containerEl);
   }
 
-  renderAppearance(containerEl) {
-    const appearance = this.plugin.getAppearance();
-    const update = (patch, rerender = false) => this.plugin.updateAppearance(patch).then(() => {
-      if (rerender) this.redisplayPreservingScroll();
-    });
-
-    new Setting(containerEl).setName("Appearance").setHeading();
-
+  renderListTemplatesSetting(containerEl) {
     new Setting(containerEl)
-      .setName("Visual preset")
-      .setDesc("Start from a complete visual style, then customize individual values.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("obsidian", "Obsidian theme")
-        .addOption("trello-dark", "Trello dark")
-        .addOption("trello-light", "Trello light")
-        .addOption("transparent", "Transparent")
-        .addOption("high-contrast", "High contrast")
-        .addOption("custom", "Custom")
-        .setValue(appearance.preset)
-        .onChange(async (value) => {
-          if (value === "custom") {
-            await this.plugin.updateAppearance({ preset: "custom" }, { keepPreset: true });
-            return;
-          }
-          await this.plugin.applyAppearancePreset(value);
+      .setName(t("settings.listTemplates.name"))
+      .setDesc(t("settings.listTemplates.desc"));
+
+    const templates = typeof this.plugin.getListTemplates === "function" ? this.plugin.getListTemplates() : [];
+    if (!templates.length) {
+      containerEl.append(createElement("p", "ot-settings-members-hint", t("settings.listTemplates.empty")));
+      return;
+    }
+
+    const listEl = createElement("div", "ot-settings-list-templates");
+    templates.forEach((template) => {
+      const row = createElement("div", "ot-settings-list-template-row");
+      const info = createElement("div", "ot-settings-list-template-info");
+      info.append(createElement("span", "ot-settings-list-template-name", template.name));
+
+      const chips = createElement("div", "ot-board-template-preview");
+      (template.lists || []).forEach((list, index) => {
+        const chip = createElement("span", "ot-board-template-chip");
+        const dot = createElement("span", "ot-list-color-dot");
+        dot.style.backgroundColor = cleanColor(list && list.color) || LIST_COLORS[index % LIST_COLORS.length];
+        chip.append(dot, createElement("span", "", textLine(list && list.title) || t("core.untitledList")));
+        const wip = cleanWipLimit(list && list.wipLimit);
+        if (wip > 0) chip.append(createElement("span", "ot-board-template-chip-wip", `/${wip}`));
+        chips.append(chip);
+      });
+      info.append(chips);
+
+      const actions = createElement("div", "ot-settings-list-template-actions");
+      const renameBtn = createElement("button", "", t("settings.listTemplates.rename"));
+      renameBtn.type = "button";
+      renameBtn.addEventListener("click", () => {
+        new TextPromptModal(
+          this.app,
+          t("core.listTemplate.renameTitle"),
+          t("core.listTemplate.namePlaceholder"),
+          template.name,
+          async (nextName) => {
+            if (await this.plugin.renameListTemplate(template.id, nextName)) {
+              this.redisplayPreservingScroll();
+            }
+          },
+        ).open();
+      });
+
+      const deleteBtn = createElement("button", "mod-warning ot-settings-list-template-delete", t("settings.listTemplates.delete"));
+      deleteBtn.type = "button";
+      deleteBtn.addEventListener("click", async () => {
+        const confirmed = await confirmAction(
+          this.app,
+          t("core.listTemplate.deleteTitle"),
+          t("core.listTemplate.deleteMessage", { name: template.name }),
+        );
+        if (!confirmed) return;
+        if (await this.plugin.deleteListTemplate(template.id)) {
           this.redisplayPreservingScroll();
-        }));
+        }
+      });
 
-    new Setting(containerEl)
-      .setName("Content contrast")
-      .setDesc("Changes text color only. Background and surface colors remain unchanged.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("theme", "Follow Obsidian theme")
-        .addOption("dark", "Light text on dark surfaces")
-        .addOption("light", "Dark text on light surfaces")
-        .setValue(appearance.colorScheme)
-        .onChange((value) => update({ colorScheme: value })));
+      actions.append(renameBtn, deleteBtn);
+      row.append(info, actions);
+      listEl.append(row);
+    });
+    containerEl.append(listEl);
+  }
 
-    new Setting(containerEl).setName("Background").setHeading();
-
-    new Setting(containerEl)
-      .setName("Board background")
-      .setDesc("Use the Obsidian theme, a solid color, a gradient, or an image.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("theme", "Obsidian theme")
-        .addOption("solid", "Solid color")
-        .addOption("gradient", "Gradient")
-        .addOption("image", "Image")
-        .setValue(appearance.background.type)
-        .onChange((value) => update({ background: { type: value } }, true)));
-
-    if (appearance.background.type === "solid") {
-      new Setting(containerEl)
-        .setName("Background color")
-        .addColorPicker((picker) => picker
-          .setValue(appearance.background.color)
-          .onChange((value) => update({ background: { color: value } })));
-    }
-
-    if (appearance.background.type === "gradient") {
-      new Setting(containerEl)
-        .setName("Gradient start")
-        .addColorPicker((picker) => picker
-          .setValue(appearance.background.gradientStart)
-          .onChange((value) => update({ background: { gradientStart: value } })));
-      new Setting(containerEl)
-        .setName("Gradient end")
-        .addColorPicker((picker) => picker
-          .setValue(appearance.background.gradientEnd)
-          .onChange((value) => update({ background: { gradientEnd: value } })));
-    }
-
-    if (appearance.background.type === "image") {
-      const imageSetting = new Setting(containerEl)
-        .setName("Background image")
-        .setDesc(appearance.background.imagePath
-          ? `${appearance.background.imageSource === "plugin" ? "Kanux data" : "Vault"}: ${appearance.background.imagePath.split("/").pop()}`
-          : "No image selected.")
-        .addButton((button) => button.setButtonText("From vault").onClick(() => {
-          new VaultImageSuggestModal(this.app, async (file) => {
-            await update({ background: { imageSource: "vault", imagePath: file.path, imageFit: "contain" } });
-            this.redisplayPreservingScroll();
-          }).open();
-        }))
-        .addButton((button) => button.setButtonText("From computer").setCta().onClick(() => this.chooseComputerBackground()));
-      if (appearance.background.imagePath) {
-        imageSetting.addButton((button) => button.setButtonText("Clear").onClick(() => update({ background: { imagePath: "" } }, true)));
+  renderDefaultBoardsFolderSetting(containerEl) {
+    const currentFolder = this.plugin.getDefaultBoardsFolder();
+    let draftFolder = currentFolder;
+    const commitFolder = async (value, rerender = false) => {
+      const changed = await this.plugin.setDefaultBoardsFolder(value);
+      const next = this.plugin.getDefaultBoardsFolder();
+      draftFolder = next;
+      if (changed) {
+        new Notice(next
+          ? t("settings.defaultFolder.setNotice", { folder: next })
+          : t("settings.defaultFolder.setRootNotice"));
       }
+      if (rerender) this.redisplayPreservingScroll();
+      return { changed, next };
+    };
 
-      new Setting(containerEl)
-        .setName("Image fit")
-        .setDesc("Cover fills the board without stretching the image; edges may be cropped.")
-        .addDropdown((dropdown) => dropdown
-          .addOption("original", "Original size — no enlargement")
-          .addOption("cover", "Cover — fill board and crop edges")
-          .addOption("contain", "Contain — show complete image")
-          .addOption("repeat", "Repeat at original size")
-          .setValue(appearance.background.imageFit)
-          .onChange((value) => update({ background: { imageFit: value } })));
+    const setting = new Setting(containerEl)
+      .setName(t("settings.defaultFolder.name"))
+      .setDesc(t("settings.defaultFolder.desc"))
+      .addText((text) => {
+        text
+          .setPlaceholder(t("settings.defaultFolder.placeholder"))
+          .setValue(currentFolder)
+          .onChange((value) => { draftFolder = value; });
+        text.inputEl.addEventListener("blur", async (event) => {
+          if (event.relatedTarget && setting.settingEl.contains(event.relatedTarget)) return;
+          const { changed, next } = await commitFolder(draftFolder, false);
+          if (text.getValue() !== next) text.setValue(next);
+          if (changed) this.redisplayPreservingScroll();
+        });
+        text.inputEl.addEventListener("keydown", async (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          const { changed, next } = await commitFolder(draftFolder, false);
+          if (text.getValue() !== next) text.setValue(next);
+          if (changed) this.redisplayPreservingScroll();
+        });
+      })
+      .addButton((button) => button
+        .setButtonText(t("settings.defaultFolder.browse"))
+        .onClick(() => {
+          new VaultFolderSuggestModal(this.app, async (folderPath) => {
+            await commitFolder(folderPath, true);
+          }, t("settings.defaultFolder.pickerPlaceholder")).open();
+        }));
 
-      new Setting(containerEl)
-        .setName("Image darkening")
-        .setDesc("Adds a dark overlay so cards and controls remain readable.")
-        .addSlider((slider) => slider
-          .setLimits(0, 0.85, 0.05)
-          .setValue(appearance.background.overlayOpacity)
-          .setDynamicTooltip()
-          .onChange((value) => update({ background: { overlayOpacity: value } })));
+    if (currentFolder) {
+      setting.addButton((button) => button
+        .setButtonText(t("settings.defaultFolder.clear"))
+        .onClick(async () => {
+          await commitFolder("", true);
+        }));
     }
-
-    new Setting(containerEl).setName("Cards and lists").setHeading();
-
-    let cardColorPicker = null;
-    new Setting(containerEl)
-      .setName("Use theme card color")
-      .setDesc("Derive card surfaces from the active Obsidian theme.")
-      .addToggle((toggle) => toggle
-        .setValue(appearance.cards.useTheme)
-        .onChange(async (value) => {
-          await update({ cards: { useTheme: value } });
-          if (cardColorPicker) cardColorPicker.setDisabled(value);
-        }));
-    new Setting(containerEl)
-      .setName("Card color")
-      .setDesc(appearance.cards.useTheme ? "Disable theme card color to customize this value." : "Global card surface color.")
-      .addColorPicker((picker) => {
-        cardColorPicker = picker;
-        picker
-          .setValue(appearance.cards.background)
-          .setDisabled(appearance.cards.useTheme)
-          .onChange((value) => update({ cards: { background: value } }));
-      });
-
-    let columnColorPicker = null;
-    new Setting(containerEl)
-      .setName("Use theme list color")
-      .setDesc("Derive list surfaces from the active Obsidian theme.")
-      .addToggle((toggle) => toggle
-        .setValue(appearance.lists.useTheme)
-        .onChange(async (value) => {
-          await update({ lists: { useTheme: value } });
-          if (columnColorPicker) columnColorPicker.setDisabled(value);
-        }));
-    new Setting(containerEl)
-      .setName("Column color")
-      .setDesc(appearance.lists.useTheme ? "Disable theme list color to customize this value." : "Global list surface color.")
-      .addColorPicker((picker) => {
-        columnColorPicker = picker;
-        picker
-          .setValue(appearance.lists.background)
-          .setDisabled(appearance.lists.useTheme)
-          .onChange((value) => update({ lists: { background: value } }));
-      });
-
-    new Setting(containerEl).setName("Layout and typography").setHeading();
-
-    new Setting(containerEl)
-      .setName("Density")
-      .setDesc("Controls list width, card padding, and spacing between cards.")
-      .addDropdown((dropdown) => dropdown
-        .addOption("compact", "Compact")
-        .addOption("normal", "Normal")
-        .addOption("comfortable", "Comfortable")
-        .setValue(appearance.density)
-        .onChange((value) => update({ density: value })));
-
-    new Setting(containerEl)
-      .setName("Text scale")
-      .setDesc("Scale text throughout the board.")
-      .addSlider((slider) => slider
-        .setLimits(0.85, 1.4, 0.05)
-        .setValue(appearance.fontScale)
-        .setDynamicTooltip()
-        .onChange((value) => update({ fontScale: value })));
-
-    new Setting(containerEl)
-      .setName("Card corners")
-      .addSlider((slider) => slider
-        .setLimits(0, 24, 1)
-        .setValue(appearance.cards.borderRadius)
-        .setDynamicTooltip()
-        .onChange((value) => update({ cards: { borderRadius: value } })));
-
-    new Setting(containerEl)
-      .setName("Column corners")
-      .addSlider((slider) => slider
-        .setLimits(0, 24, 1)
-        .setValue(appearance.lists.borderRadius)
-        .setDynamicTooltip()
-        .onChange((value) => update({ lists: { borderRadius: value } })));
-
-    new Setting(containerEl)
-      .setName("Card shadow")
-      .addDropdown((dropdown) => dropdown
-        .addOption("none", "None")
-        .addOption("small", "Small")
-        .addOption("medium", "Medium")
-        .addOption("large", "Large")
-        .setValue(appearance.cards.shadow)
-        .onChange((value) => update({ cards: { shadow: value } })));
-
-    new Setting(containerEl).setName("Motion").setHeading();
-
-    new Setting(containerEl)
-      .setName("Animations")
-      .setDesc("Enable hover, completion, drag, and label transitions.")
-      .addToggle((toggle) => toggle
-        .setValue(appearance.motion.enabled)
-        .onChange((value) => update({ motion: { enabled: value } })));
-
-    new Setting(containerEl)
-      .setName("Reset appearance")
-      .setDesc("Restore Kanux's Obsidian-theme appearance defaults.")
-      .addButton((button) => button.setButtonText("Reset").setWarning().onClick(async () => {
-        await this.plugin.applyAppearancePreset("obsidian");
-        this.redisplayPreservingScroll();
-      }));
   }
 
   renderMembers(containerEl) {
-    new Setting(containerEl).setName("Members").setHeading();
+    new Setting(containerEl).setName(t("settings.section.members")).setHeading();
     this.renderMembersNoteSetting(containerEl);
     this.renderAddMemberForm(containerEl);
 
@@ -388,7 +322,7 @@ class KanuxSettingTab extends PluginSettingTab {
     if (savedMembers.length) {
       savedMembers.forEach((member) => listEl.append(this.buildSavedMemberRow(member)));
     } else {
-      listEl.append(createElement("p", "ot-settings-members-empty", "No saved vault members yet. Add one above or inline from any card or table cell."));
+      listEl.append(createElement("p", "ot-settings-members-empty", t("settings.members.empty")));
     }
     containerEl.append(listEl);
 
@@ -400,35 +334,35 @@ class KanuxSettingTab extends PluginSettingTab {
     const filePath = this.plugin.getMembersFilePath();
     let draftPath = filePath;
     const noteSetting = new Setting(containerEl)
-      .setName("Members note")
-      .setDesc("Markdown note in your vault that keeps team members, colors, and avatars synced across devices.")
+      .setName(t("settings.membersNote.name"))
+      .setDesc(t("settings.membersNote.desc"))
       .addText((text) => text
         .setPlaceholder("Kanux Members.md")
         .setValue(filePath)
         .onChange((value) => { draftPath = value; }))
       .addButton((button) => button
-        .setButtonText("Save path")
+        .setButtonText(t("settings.membersNote.savePath"))
         .onClick(async () => {
           const changed = await this.plugin.setMembersFilePath(draftPath);
           if (changed) {
             this.redisplayPreservingScroll();
-            new Notice(`Members note path set to ${this.plugin.getMembersFilePath()}.`);
+            new Notice(t("settings.membersNote.pathSetNotice", { path: this.plugin.getMembersFilePath() }));
           }
         }))
       .addButton((button) => button
-        .setButtonText("Sync now")
+        .setButtonText(t("settings.membersNote.syncNow"))
         .onClick(async () => {
           const changed = await this.plugin.syncMembersFromVault();
           if (changed) await this.plugin.saveData(this.plugin.data);
           this.plugin.refreshViews();
           this.redisplayPreservingScroll();
-          new Notice(changed ? "Members synced from vault note." : "Members note is up to date.");
+          new Notice(changed ? t("settings.membersNote.syncedNotice") : t("settings.membersNote.upToDateNotice"));
         }));
 
     const existingFile = this.app.vault.getAbstractFileByPath(filePath);
     if (existingFile) {
       noteSetting.addButton((button) => button
-        .setButtonText("Open note")
+        .setButtonText(t("settings.membersNote.openNote"))
         .onClick(() => {
           if (this.app.workspace && typeof this.app.workspace.openLinkText === "function") {
             this.app.workspace.openLinkText(existingFile.path, "");
@@ -441,18 +375,18 @@ class KanuxSettingTab extends PluginSettingTab {
     const form = createElement("div", "ot-settings-member-form");
     const nameInput = createElement("input", "ot-settings-member-input");
     nameInput.type = "text";
-    nameInput.placeholder = "Name (e.g. Alice)";
-    nameInput.setAttribute("aria-label", "Member name");
+    nameInput.placeholder = t("settings.memberForm.namePlaceholder");
+    nameInput.setAttribute("aria-label", t("settings.memberForm.nameAria"));
 
     const idInput = createElement("input", "ot-settings-member-input");
     idInput.type = "text";
-    idInput.placeholder = "ID or email (optional)";
-    idInput.setAttribute("aria-label", "Member ID or email");
+    idInput.placeholder = t("settings.memberForm.idPlaceholder");
+    idInput.setAttribute("aria-label", t("settings.memberForm.idAria"));
 
     const colorInput = createElement("input", "ot-settings-member-color");
     colorInput.type = "color";
     colorInput.value = pickMemberColor("member");
-    colorInput.setAttribute("aria-label", "Member color");
+    colorInput.setAttribute("aria-label", t("settings.memberForm.colorAria"));
     let colorEdited = false;
     colorInput.addEventListener("input", () => { colorEdited = true; });
     nameInput.addEventListener("input", () => {
@@ -460,7 +394,7 @@ class KanuxSettingTab extends PluginSettingTab {
     });
 
     let avatarPath = "";
-    const avatarBtn = createElement("button", "ot-settings-member-avatar-btn", "Avatar");
+    const avatarBtn = createElement("button", "ot-settings-member-avatar-btn", t("settings.memberForm.avatar"));
     avatarBtn.type = "button";
     avatarBtn.addEventListener("click", () => {
       new VaultImageSuggestModal(this.app, (file) => {
@@ -470,13 +404,13 @@ class KanuxSettingTab extends PluginSettingTab {
       }).open();
     });
 
-    const addBtn = createElement("button", "mod-cta", "Add member");
+    const addBtn = createElement("button", "mod-cta", t("settings.memberForm.add"));
     addBtn.type = "button";
     const submit = async () => {
       const name = textLine(nameInput.value);
       const email = textLine(idInput.value) || name;
       if (!name) {
-        new Notice("Enter a member name first.");
+        new Notice(t("settings.memberForm.enterNameNotice"));
         nameInput.focus();
         return;
       }
@@ -500,22 +434,23 @@ class KanuxSettingTab extends PluginSettingTab {
   buildSavedMemberRow(member) {
     const row = createElement("div", "ot-settings-member-row");
     const preview = buildMemberAvatarElement(this.plugin, member);
+    const memberLabel = member.name || member.email;
 
     const nameInput = createElement("input", "ot-settings-member-input");
     nameInput.type = "text";
-    nameInput.value = member.name || member.email;
-    nameInput.setAttribute("aria-label", `Name for ${member.name || member.email}`);
+    nameInput.value = memberLabel;
+    nameInput.setAttribute("aria-label", t("settings.memberRow.nameAria", { member: memberLabel }));
 
     const idInput = createElement("input", "ot-settings-member-input");
     idInput.type = "text";
     idInput.value = member.email || "";
-    idInput.placeholder = "ID or email";
-    idInput.setAttribute("aria-label", `ID for ${member.name || member.email}`);
+    idInput.placeholder = t("settings.memberRow.idPlaceholder");
+    idInput.setAttribute("aria-label", t("settings.memberRow.idAria", { member: memberLabel }));
 
     const colorInput = createElement("input", "ot-settings-member-color");
     colorInput.type = "color";
     colorInput.value = cleanColor(member.color) || pickMemberColor(member.email);
-    colorInput.setAttribute("aria-label", `Color for ${member.name || member.email}`);
+    colorInput.setAttribute("aria-label", t("settings.memberRow.colorAria", { member: memberLabel }));
 
     const previousKey = memberKey(member);
     const saveChanges = async (nextPicture = member.picture || "") => {
@@ -534,7 +469,11 @@ class KanuxSettingTab extends PluginSettingTab {
     idInput.addEventListener("change", () => saveChanges());
     colorInput.addEventListener("change", () => saveChanges());
 
-    const avatarBtn = createElement("button", "ot-settings-member-avatar-btn", member.picture ? "Change avatar" : "Avatar");
+    const avatarBtn = createElement(
+      "button",
+      "ot-settings-member-avatar-btn",
+      member.picture ? t("settings.memberRow.changeAvatar") : t("settings.memberForm.avatar")
+    );
     avatarBtn.type = "button";
     if (member.picture) avatarBtn.title = member.picture;
     avatarBtn.addEventListener("click", () => {
@@ -545,13 +484,13 @@ class KanuxSettingTab extends PluginSettingTab {
     actions.append(colorInput, avatarBtn);
 
     if (member.picture) {
-      const clearBtn = createElement("button", "ot-settings-member-clear-btn", "Clear");
+      const clearBtn = createElement("button", "ot-settings-member-clear-btn", t("settings.memberRow.clear"));
       clearBtn.type = "button";
       clearBtn.addEventListener("click", () => saveChanges(""));
       actions.append(clearBtn);
     }
 
-    const removeBtn = createElement("button", "mod-warning", "Remove");
+    const removeBtn = createElement("button", "mod-warning", t("settings.memberRow.remove"));
     removeBtn.type = "button";
     removeBtn.addEventListener("click", async () => {
       await this.plugin.removeVaultMember(previousKey);
@@ -569,11 +508,11 @@ class KanuxSettingTab extends PluginSettingTab {
     if (!discovered.length) return;
 
     const section = createElement("div", "ot-settings-members-discovered");
-    section.append(createElement("p", "ot-settings-members-hint", "Found in existing cards and checklists (save to customize color or avatar):"));
+    section.append(createElement("p", "ot-settings-members-hint", t("settings.members.discoveredHint")));
     discovered.forEach((member) => {
       const row = createElement("div", "ot-settings-member-row is-discovered");
       const info = createElement("span", "ot-settings-member-discovered-name", member.name || member.email);
-      const saveBtn = createElement("button", "", "Save to list");
+      const saveBtn = createElement("button", "", t("settings.members.saveToList"));
       saveBtn.type = "button";
       saveBtn.addEventListener("click", async () => {
         await this.plugin.upsertVaultMember(member);
@@ -592,7 +531,7 @@ class KanuxSettingTab extends PluginSettingTab {
     if (!syncDeckMembers.length) return;
 
     const section = createElement("div", "ot-settings-members-syncdeck");
-    section.append(createElement("p", "ot-settings-members-hint", "From Sync Deck:"));
+    section.append(createElement("p", "ot-settings-members-hint", t("settings.members.fromSyncDeck")));
     syncDeckMembers.forEach((member) => {
       const row = createElement("div", "ot-settings-member-row is-syncdeck");
       const name = createElement("span", "ot-settings-member-discovered-name", `${member.name || member.email} (${member.email})`);
@@ -605,10 +544,10 @@ class KanuxSettingTab extends PluginSettingTab {
 
   renderAbout(containerEl) {
     // ---- About ----
-    new Setting(containerEl).setName("About").setHeading();
+    new Setting(containerEl).setName(t("settings.section.about")).setHeading();
 
     new Setting(containerEl)
-      .setName("Version")
+      .setName(t("settings.about.version"))
       .setDesc(this.plugin.manifest.version || "");
   }
 }

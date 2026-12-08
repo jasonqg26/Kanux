@@ -1,5 +1,5 @@
 const { Modal, Notice } = require("obsidian");
-const { addButtonIcon, createElement } = require("../helpers");
+const { addButtonIcon, createElement, t } = require("../helpers");
 
 // Short about/credits panel.
 class AboutModal extends Modal {
@@ -14,13 +14,13 @@ class AboutModal extends Modal {
     this.contentEl.addClass("ot-about-modal");
     this.contentEl.append(
       createElement("h2", "", "Kanux"),
-      createElement("p", "", "A Trello-style board for Obsidian with Markdown-backed cards, labels, dates, and checklist tasks.")
+      createElement("p", "", t("modals.about.description"))
     );
 
     const actions = createElement("div", "ot-modal-actions");
-    const openSettings = createElement("button", "", "Open settings");
-    const sync = createElement("button", "", "Re-import notes");
-    const close = createElement("button", "mod-cta", "Close");
+    const openSettings = createElement("button", "", t("modals.about.openSettings"));
+    const sync = createElement("button", "", t("modals.about.reimportNotes"));
+    const close = createElement("button", "mod-cta", t("modals.common.close"));
     addButtonIcon(openSettings, "settings");
     addButtonIcon(sync, "refresh-cw");
     addButtonIcon(close, "x");
@@ -35,7 +35,7 @@ class AboutModal extends Modal {
     sync.addEventListener("click", async () => {
       await this.plugin.syncCardsFromFolder();
       this.plugin.refreshViews();
-      new Notice("Kanux notes re-imported.");
+      new Notice(t("modals.about.reimportedNotice"));
     });
     close.addEventListener("click", () => this.close());
     actions.append(openSettings, sync, close);

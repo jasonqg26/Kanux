@@ -14,8 +14,20 @@ Module._load = function load(request, parent, isMain) {
 };
 
 const {
+  CODE_SEPARATORS,
   DEFAULT_APPEARANCE,
+  DEFAULT_DATA,
+  LOCALE_DICTIONARIES,
+  SUPPORTED_LANGUAGES,
   blankChecklists,
+  cardLabelsElement,
+  cleanWipLimit,
+  decodeListMeta,
+  detectObsidianLocale,
+  encodeListMeta,
+  fieldDateLabel,
+  getLocale,
+  matchesDateFilter,
   checklistItems,
   checklistItemNoteBody,
   checklistItemNoteWithBody,
@@ -24,8 +36,15 @@ const {
   dependencyGate,
   firstPlaceholderIndex,
   formatCardCode,
+  normalizeLanguageSetting,
+  normalizeLocaleCode,
   normalizeNumbering,
+  parseBoolean,
   parseTemplateNumbering,
+  resolveLocale,
+  setLocale,
+  shortDateLabel,
+  t,
   withNumbering,
   cardCodeNumber,
   cleanCardCode,
@@ -699,6 +718,125 @@ function testMembersNoteRoundTrip() {
   ]);
 }
 
+function testWipLimitDateFilterArchivedAndListMeta() {
+  assert.strictEqual(cleanWipLimit(3), 3);
+  assert.strictEqual(cleanWipLimit("4.9"), 4);
+  assert.strictEqual(cleanWipLimit(0), 0);
+  assert.strictEqual(cleanWipLimit(-2), 0);
+  assert.strictEqual(cleanWipLimit("abc"), 0);
+
+  const today = "2026-12-01";
+  assert.strictEqual(matchesDateFilter({ dueDate: "2026-11-30", completed: false }, "overdue", today), true);
+  assert.strictEqual(matchesDateFilter({ dueDate: "2026-11-30", completed: true }, "overdue", today), false);
+  assert.strictEqual(matchesDateFilter({ dueDate: "2026-12-01" }, "today", today), true);
+  assert.strictEqual(matchesDateFilter({ dueDate: "2026-12-05" }, "week", today), true);
+  assert.strictEqual(matchesDateFilter({ dueDate: "2026-12-15" }, "week", today), false);
+  assert.strictEqual(matchesDateFilter({ startDate: "", dueDate: "" }, "no-date", today), true);
+  assert.strictEqual(matchesDateFilter({ startDate: "2026-12-01", dueDate: "" }, "no-date", today), false);
+
+  const parsedArchived = parseCardMarkdown("---\nkanban-card-id: c1\narchived: true\n---\n\n# Archived card\n");
+  assert.strictEqual(parsedArchived.archived, true);
+
+  const encoded = encodeListMeta([
+    { id: "l1", title: "Todo", color: "#3b82f6", wipLimit: 0 },
+    { id: "l2", title: "Doing", color: "#22c55e", wipLimit: 3 },
+  ], ["l0"]);
+  const decoded = decodeListMeta(`<!--kanux-lists:${encoded}-->`);
+  assert.deepStrictEqual(decoded.lists, [
+    { i: "l1", t: "Todo", c: "#3b82f6" },
+    { i: "l2", t: "Doing", c: "#22c55e", w: 3 },
+  ]);
+  assert.deepStrictEqual(decoded.deleted, ["l0"]);
+}
+
+function testI18nEngineParityAndLocalizedHelpers() {
+  assert.deepStrictEqual(SUPPORTED_LANGUAGES, ["auto", "en", "es"]);
+  const enKeys = Object.keys(LOCALE_DICTIONARIES.en).sort();
+  const esKeys = Object.keys(LOCALE_DICTIONARIES.es).sort();
+  assert.ok(enKeys.length > 0);
+  assert.deepStrictEqual(esKeys, enKeys);
+
+  const tokenRe = /\{([a-zA-Z0-9_]+)\}/g;
+  const emojiRe = /\p{Extended_Pictographic}/u;
+  enKeys.forEach((key) => {
+    const enVal = LOCALE_DICTIONARIES.en[key];
+    const esVal = LOCALE_DICTIONARIES.es[key];
+    assert.ok(!emojiRe.test(enVal) && !emojiRe.test(esVal), `Emoji forbidden in ${key}`);
+    const enTokens = [...enVal.matchAll(tokenRe)].map((m) => m[1]).sort();
+    const esTokens = [...esVal.matchAll(tokenRe)].map((m) => m[1]).sort();
+    assert.deepStrictEqual(esTokens, enTokens, `Token mismatch in ${key}`);
+  });
+
+  assert.strictEqual(DEFAULT_DATA.language, "auto");
+  assert.strictEqual(normalizeLanguageSetting("es"), "es");
+  assert.strictEqual(normalizeLanguageSetting("en"), "en");
+  assert.strictEqual(normalizeLanguageSetting("fr"), "auto");
+  assert.strictEqual(detectObsidianLocale(), "en");
+  assert.strictEqual(detectObsidianLocale(() => "es-MX"), "es");
+  assert.strictEqual(normalizeLocaleCode("es-MX"), "es");
+  assert.strictEqual(normalizeLocaleCode("en-US"), "en");
+  assert.strictEqual(resolveLocale("auto", "es-419"), "es");
+  assert.strictEqual(resolveLocale("en", "es"), "en");
+
+  const previousWindow = global.window;
+  try {
+    global.window = {
+      localStorage: { getItem: (k) => (k === "language" ? "es-ES" : null) },
+    };
+    assert.strictEqual(detectObsidianLocale(), "es");
+    global.window = {
+      localStorage: { getItem: () => { throw new Error("blocked"); } },
+      moment: { locale: () => "es" },
+    };
+    assert.strictEqual(detectObsidianLocale(), "es");
+  } finally {
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  }
+
+  try {
+    setLocale("es");
+    assert.strictEqual(getLocale(), "es");
+    assert.strictEqual(t("dom.moreLabels", { count: 0, names: "" }).startsWith("0 "), true);
+    assert.strictEqual(t("missing.key.check"), "missing.key.check");
+    assert.strictEqual(CODE_SEPARATORS[0].label, LOCALE_DICTIONARIES.es["numbering.sep.dash"]);
+    assert.ok(Object.keys(CODE_SEPARATORS[0]).includes("label"));
+    assert.strictEqual(fieldDateLabel(""), "D.M.AAAA");
+    assert.ok(shortDateLabel("2026-08-25").length > 0);
+    assert.strictEqual(parseBoolean("sí"), true);
+    assert.strictEqual(parseBoolean("si"), true);
+    assert.strictEqual(parseBoolean("hecho"), true);
+    assert.ok(serializeMembersNote([{ email: "a@b.com", name: "Ana" }]).includes("| Name | ID | Color | Avatar |"));
+    assert.deepStrictEqual(
+      parseMembersNote("| Nombre | Correo | Color | Avatar |\n| --- | --- | --- | --- |\n| Ana | a@b.com | #3b82f6 | |"),
+      [{ email: "a@b.com", name: "Ana", color: "#3b82f6", picture: "" }],
+    );
+    assert.strictEqual(
+      checklistItemNoteBody("---\nkanux-checklist-item: true\n---\n\n# Item\n\nTarjeta: [[Board/Card|Card]]\n\nCuerpo"),
+      "Cuerpo",
+    );
+    assert.strictEqual(parseCardMarkdown("# T\n\n## Detalles\nHola\n\n## Lista de tareas\n- [ ] Uno").details, "Hola");
+    assert.strictEqual(parseCardMarkdown("# T\n\n## Lista de verificación\n- [x] Dos").checklists[0].items[0].text, "Dos");
+    assert.strictEqual(parseCardMarkdown("# T\n\n## Tareas\n- [ ] Tres").checklists[0].items[0].text, "Tres");
+
+    global.document = {
+      createElement(tagName) {
+        const el = createFakeElement(tagName);
+        el.append = (...nodes) => el.children.push(...nodes);
+        return el;
+      },
+    };
+    const labelsEl = cardLabelsElement(
+      [{ name: "A", color: "#111111" }, { name: "B", color: "#222222" }],
+      { displayMode: "expanded", placement: "top", maxVisible: 1 },
+    );
+    const overflowEl = labelsEl.children[1];
+    assert.strictEqual(overflowEl.attributes["aria-label"], t("dom.moreLabel", { count: 1, names: "B" }));
+  } finally {
+    setLocale("en");
+  }
+}
+
 testLegacyChecklistMigration();
 testRegisteredIconAndGenericFallback();
 testChecklistItemNoteBody();
@@ -728,4 +866,6 @@ testLabelLookNormalization();
 testPartitionCardLabels();
 testMemberNormalizationAndLocalAssigneesRoundTrip();
 testMembersNoteRoundTrip();
+testWipLimitDateFilterArchivedAndListMeta();
+testI18nEngineParityAndLocalizedHelpers();
 console.log("helpers tests passed");

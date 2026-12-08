@@ -15,6 +15,7 @@ const {
   normalizeLabelLook,
   clone,
   createElement,
+  t,
 } = require("../helpers");
 const { boardAppearanceMethods } = require("../board/board-appearance");
 const { choiceGroup } = require("./modal-ui");
@@ -25,25 +26,45 @@ const { VaultBackgroundSuggestModal } = require("./vault-suggest-modals");
 // every tick; the board and data.json wait until the hand pauses this long.
 const COMMIT_DELAY_MS = 140;
 const BUILTIN_PRESETS = [
-  ["obsidian", "Obsidian theme"],
-  ["trello-dark", "Trello dark"],
-  ["trello-light", "Trello light"],
-  ["transparent", "Transparent"],
-  ["high-contrast", "High contrast"],
-  ["custom", "Custom"],
+  ["obsidian", "modals.appearance.preset.obsidian"],
+  ["trello-dark", "modals.appearance.preset.trelloDark"],
+  ["trello-light", "modals.appearance.preset.trelloLight"],
+  ["transparent", "modals.appearance.preset.transparent"],
+  ["high-contrast", "modals.appearance.preset.highContrast"],
+  ["custom", "modals.appearance.preset.custom"],
 ];
-const CODE_STYLE_LABELS = { outline: "Outline", filled: "Filled", soft: "Soft", plain: "Plain" };
-const CODE_PLACEMENT_LABELS = { inline: "Before title", above: "Above title" };
-const LABEL_PLACEMENT_LABELS = { top: "Above title", bottom: "Below title" };
+const CODE_STYLE_KEYS = {
+  outline: "modals.appearance.codeStyle.outline",
+  filled: "modals.appearance.codeStyle.filled",
+  soft: "modals.appearance.codeStyle.soft",
+  plain: "modals.appearance.codeStyle.plain",
+};
+const CODE_PLACEMENT_KEYS = {
+  inline: "modals.appearance.placement.inline",
+  above: "modals.appearance.placement.above",
+};
+const LABEL_PLACEMENT_KEYS = {
+  top: "modals.appearance.placement.top",
+  bottom: "modals.appearance.placement.bottom",
+};
 const PREVIEW_LABELS = [
   { name: "Bug", color: LABEL_COLORS[3] },
   { name: "Frontend", color: LABEL_COLORS[1] },
   { name: "Urgent", color: LABEL_COLORS[8] },
   { name: "Docs", color: LABEL_COLORS[0] },
 ];
-const labelLimitText = (value) => (value > 0 ? String(Math.round(value)) : "All");
+const labelLimitText = (value) => (value > 0 ? String(Math.round(value)) : t("modals.appearance.limitAll"));
 // The palette by name, in its order, so a colour dot is announced as more than a hex code.
-const COLOR_NAMES = ["Slate", "Blue", "Green", "Amber", "Red", "Violet", "Teal", "Pink"];
+const COLOR_NAME_KEYS = [
+  "modals.appearance.color.slate",
+  "modals.appearance.color.blue",
+  "modals.appearance.color.green",
+  "modals.appearance.color.amber",
+  "modals.appearance.color.red",
+  "modals.appearance.color.violet",
+  "modals.appearance.color.teal",
+  "modals.appearance.color.pink",
+];
 // The style options are drawn as chips; this is the text inside them.
 const SAMPLE_CODE = "01";
 const PREVIEW_CODE = "BUG-014";
@@ -150,11 +171,11 @@ class BoardAppearanceModal extends Modal {
         await this.update({
           background: { type: "image", imageSource: "plugin", imagePath, imageFit: "original" },
         }, { rerender: true });
-        new Notice("Background image imported into Kanux's private data folder.");
+        new Notice(t("modals.appearance.imageImported"));
       } catch (error) {
         new Notice(error && error.message
           ? error.message
-          : "The background image could not be imported. Try a PNG, JPG or WebP file, or pick one from the vault.");
+          : t("modals.appearance.imageImportFailed"));
       } finally {
         cleanup();
       }
@@ -179,10 +200,10 @@ class BoardAppearanceModal extends Modal {
     this.modalEl.addClass("ot-appearance-modal-shell");
     this.contentEl.addClass("ot-appearance-modal");
 
-    const intro = createElement("p", "ot-appearance-modal-intro", "Only this board changes, and it changes as you go. The strip shows what the board gets.");
+    const intro = createElement("p", "ot-appearance-modal-intro", t("modals.appearance.intro"));
     this.previewRoot = this.buildPreview(board, appearance);
     this.bodyEl = createElement("div", "ot-appearance-modal-body");
-    this.contentEl.append(createElement("h2", "", `Customize ${board.name}`), intro, this.previewRoot, this.bodyEl, this.buildActions());
+    this.contentEl.append(createElement("h2", "", t("modals.appearance.title", { board: board.name })), intro, this.previewRoot, this.bodyEl, this.buildActions());
 
     this.renderPreset(appearance);
     this.renderBackground(appearance);
@@ -252,9 +273,9 @@ class BoardAppearanceModal extends Modal {
     const list = createElement("div", "ot-list ot-appearance-preview-list");
     list.style.setProperty("--ot-list-color", (first && first.color) || "var(--interactive-accent)");
     const title = createElement("div", "ot-appearance-preview-list-title");
-    title.append(createElement("span", "ot-mini-card-dot"), createElement("span", "", (first && first.title) || "To do"));
+    title.append(createElement("span", "ot-mini-card-dot"), createElement("span", "", (first && first.title) || t("core.defaultList.todo")));
     const cards = createElement("div", "ot-appearance-preview-cards");
-    cards.append(this.previewCard(PREVIEW_CODE, "Fix the login redirect", PREVIEW_LABELS), this.previewCard("", "Write the release notes"));
+    cards.append(this.previewCard(PREVIEW_CODE, t("modals.appearance.previewCard1"), PREVIEW_LABELS), this.previewCard("", t("modals.appearance.previewCard2")));
     list.append(title, cards);
 
     root.append(list);
@@ -302,11 +323,11 @@ class BoardAppearanceModal extends Modal {
   }
 
   renderPreset(appearance) {
-    this.heading("Preset");
-    this.row("preset", "Visual preset", "Start from a built-in look. Any change below makes it this board's own.")
+    this.heading(t("modals.appearance.section.preset"));
+    this.row("preset", t("modals.appearance.presetName"), t("modals.appearance.presetDesc"))
       .addDropdown((dropdown) => {
         this.presetDropdown = dropdown;
-        BUILTIN_PRESETS.forEach(([value, label]) => dropdown.addOption(value, label));
+        BUILTIN_PRESETS.forEach(([value, key]) => dropdown.addOption(value, t(key)));
         dropdown.setValue(appearance.preset).onChange(async (value) => {
           if (value === "custom") {
             await this.update({ preset: "custom" });
@@ -320,25 +341,25 @@ class BoardAppearanceModal extends Modal {
 
   renderBackground(appearance) {
     const background = appearance.background;
-    this.heading("Background");
-    this.row("background.type", "Background type").addDropdown((dropdown) => dropdown
-      .addOption("theme", "Obsidian theme")
-      .addOption("solid", "Solid color")
-      .addOption("gradient", "Gradient")
-      .addOption("image", "Image")
+    this.heading(t("modals.appearance.section.background"));
+    this.row("background.type", t("modals.appearance.bgType")).addDropdown((dropdown) => dropdown
+      .addOption("theme", t("modals.appearance.preset.obsidian"))
+      .addOption("solid", t("modals.appearance.bgSolid"))
+      .addOption("gradient", t("modals.appearance.bgGradient"))
+      .addOption("image", t("modals.appearance.bgImage"))
       .setValue(background.type)
       .onChange((value) => this.update({ background: { type: value } }, { rerender: true })));
 
     if (background.type === "solid") {
-      this.row("background.color", "Background color").addColorPicker((picker) => picker
+      this.row("background.color", t("modals.appearance.bgColor")).addColorPicker((picker) => picker
         .setValue(background.color)
         .onChange((value) => this.update({ background: { color: value } }, { debounce: true })));
     }
     if (background.type === "gradient") {
-      this.row("background.gradientStart", "Gradient start").addColorPicker((picker) => picker
+      this.row("background.gradientStart", t("modals.appearance.bgGradientStart")).addColorPicker((picker) => picker
         .setValue(background.gradientStart)
         .onChange((value) => this.update({ background: { gradientStart: value } }, { debounce: true })));
-      this.row("background.gradientEnd", "Gradient end").addColorPicker((picker) => picker
+      this.row("background.gradientEnd", t("modals.appearance.bgGradientEnd")).addColorPicker((picker) => picker
         .setValue(background.gradientEnd)
         .onChange((value) => this.update({ background: { gradientEnd: value } }, { debounce: true })));
     }
@@ -346,29 +367,29 @@ class BoardAppearanceModal extends Modal {
   }
 
   renderBackgroundImage(background) {
-    const source = background.imageSource === "plugin" ? "Kanux data" : "Vault";
-    const image = this.row("background.image", "Background image", background.imagePath
+    const source = background.imageSource === "plugin" ? t("modals.appearance.sourceKanux") : t("modals.appearance.sourceVault");
+    const image = this.row("background.image", t("modals.appearance.bgImageName"), background.imagePath
       ? `${source}: ${background.imagePath.split("/").pop()}`
-      : "No image chosen yet.")
-      .addButton((button) => button.setButtonText("From vault").onClick(() => {
+      : t("modals.appearance.bgImageEmpty"))
+      .addButton((button) => button.setButtonText(t("modals.appearance.fromVault")).onClick(() => {
         new VaultBackgroundSuggestModal(this.app, (file) => {
           this.update({ background: { imageSource: "vault", imagePath: file.path, imageFit: "original" } }, { rerender: true }).catch(console.error);
         }).open();
       }))
-      .addButton((button) => button.setButtonText("From this device").setCta().onClick(() => this.chooseComputerImage()));
+      .addButton((button) => button.setButtonText(t("modals.appearance.fromDevice")).setCta().onClick(() => this.chooseComputerImage()));
     if (background.imagePath) {
-      image.addButton((button) => button.setButtonText("Clear").onClick(() => this.update({ background: { imagePath: "" } }, { rerender: true })));
+      image.addButton((button) => button.setButtonText(t("modals.common.clear")).onClick(() => this.update({ background: { imagePath: "" } }, { rerender: true })));
     }
 
-    this.row("background.imageFit", "Image fit", "Cover fills the board without stretching the image; its edges may be cropped.")
+    this.row("background.imageFit", t("modals.appearance.imageFit"), t("modals.appearance.imageFitDesc"))
       .addDropdown((dropdown) => dropdown
-        .addOption("original", "Original size, no enlargement")
-        .addOption("cover", "Cover: fill the board, crop the edges")
-        .addOption("contain", "Contain: show the whole image")
-        .addOption("repeat", "Repeat at original size")
+        .addOption("original", t("modals.appearance.fitOriginal"))
+        .addOption("cover", t("modals.appearance.fitCover"))
+        .addOption("contain", t("modals.appearance.fitContain"))
+        .addOption("repeat", t("modals.appearance.fitRepeat"))
         .setValue(background.imageFit)
         .onChange((value) => this.update({ background: { imageFit: value } })));
-    this.slider(this.row("background.overlayOpacity", "Image darkening", "A dark layer over the image, so text stays readable."), {
+    this.slider(this.row("background.overlayOpacity", t("modals.appearance.imageDarkening"), t("modals.appearance.imageDarkeningDesc")), {
       min: 0, max: 0.85, step: 0.05, value: background.overlayOpacity, format: percent,
       patch: (value) => ({ background: { overlayOpacity: value } }),
     });
@@ -376,31 +397,34 @@ class BoardAppearanceModal extends Modal {
 
   renderCards(appearance) {
     const cards = appearance.cards;
-    this.heading("Cards");
-    this.row("cards.useTheme", "Use theme card color", cards.useTheme
-      ? "Cards follow the Obsidian theme. Turn off to choose their color and hover color."
-      : "Cards use the two colors below.")
+    this.heading(t("modals.appearance.section.cards"));
+    this.row("cards.useTheme", t("modals.appearance.cardsUseTheme"), cards.useTheme
+      ? t("modals.appearance.cardsUseThemeOn")
+      : t("modals.appearance.cardsUseThemeOff"))
       .addToggle((toggle) => toggle.setValue(cards.useTheme)
         .onChange((value) => this.update({ cards: { useTheme: value } }, { rerender: true })));
-    this.row("cards.background", "Card color").addColorPicker((picker) => picker
+    this.row("cards.background", t("modals.appearance.cardColor")).addColorPicker((picker) => picker
       .setValue(cards.background).setDisabled(cards.useTheme)
       .onChange((value) => this.update({ cards: { background: value } }, { debounce: true })));
-    this.row("cards.hoverBackground", "Hover color", "The card while the pointer rests on it.").addColorPicker((picker) => picker
+    this.row("cards.hoverBackground", t("modals.appearance.hoverColor"), t("modals.appearance.hoverColorDesc")).addColorPicker((picker) => picker
       .setValue(cards.hoverBackground).setDisabled(cards.useTheme)
       .onChange((value) => this.update({ cards: { hoverBackground: value } }, { debounce: true })));
-    this.slider(this.row("cards.borderRadius", "Corners"), {
+    this.slider(this.row("cards.borderRadius", t("modals.appearance.corners")), {
       min: 0, max: 24, step: 1, value: cards.borderRadius, format: px,
       patch: (value) => ({ cards: { borderRadius: value } }),
     });
-    this.row("cards.shadow", "Shadow").addDropdown((dropdown) => dropdown
-      .addOption("none", "None").addOption("small", "Small").addOption("medium", "Medium").addOption("large", "Large")
+    this.row("cards.shadow", t("modals.appearance.shadow")).addDropdown((dropdown) => dropdown
+      .addOption("none", t("modals.appearance.shadowNone"))
+      .addOption("small", t("modals.appearance.shadowSmall"))
+      .addOption("medium", t("modals.appearance.shadowMedium"))
+      .addOption("large", t("modals.appearance.shadowLarge"))
       .setValue(cards.shadow)
       .onChange((value) => this.update({ cards: { shadow: value } })));
-    this.slider(this.row("cards.verticalGap", "Space between cards"), {
+    this.slider(this.row("cards.verticalGap", t("modals.appearance.cardGap")), {
       min: 0, max: 28, step: 1, value: cards.verticalGap, format: px,
       patch: (value) => ({ cards: { verticalGap: value } }),
     });
-    this.slider(this.row("cards.titleSize", "Title size"), {
+    this.slider(this.row("cards.titleSize", t("modals.appearance.titleSize")), {
       min: 12, max: 30, step: 1, value: cards.titleSize, format: px,
       patch: (value) => ({ cards: { titleSize: value } }),
     });
@@ -408,21 +432,21 @@ class BoardAppearanceModal extends Modal {
   }
 
   renderCardLabelOptions(labels) {
-    this.row("labels.displayMode", "Label display", "When a card's labels show their names.").addDropdown((dropdown) => dropdown
-      .addOption("compact", "Always compact")
-      .addOption("expanded", "Always expanded")
-      .addOption("hover", "Expand the hovered label")
-      .addOption("card-hover", "Expand while the card is hovered")
+    this.row("labels.displayMode", t("modals.appearance.labelDisplay"), t("modals.appearance.labelDisplayDesc")).addDropdown((dropdown) => dropdown
+      .addOption("compact", t("modals.appearance.labelCompact"))
+      .addOption("expanded", t("modals.appearance.labelExpanded"))
+      .addOption("hover", t("modals.appearance.labelHover"))
+      .addOption("card-hover", t("modals.appearance.labelCardHover"))
       .setValue(labels.displayMode)
       .onChange((value) => this.update({ labels: { displayMode: value } })));
 
-    const placement = choiceGroup("ot-segmented ot-appearance-choice", "Label position", LABEL_PLACEMENTS.map((value) => ({
+    const placement = choiceGroup("ot-segmented ot-appearance-choice", t("modals.appearance.labelPosition"), LABEL_PLACEMENTS.map((value) => ({
       value,
-      label: LABEL_PLACEMENT_LABELS[value],
+      label: t(LABEL_PLACEMENT_KEYS[value]),
     })), labels.placement, (value) => this.update({ labels: { placement: value } }));
-    this.row("labels.placement", "Label position", "Place labels at the top of the card or at the bottom.").controlEl.append(placement);
+    this.row("labels.placement", t("modals.appearance.labelPosition"), t("modals.appearance.labelPositionDesc")).controlEl.append(placement);
 
-    this.slider(this.row("labels.maxVisible", "Maximum visible labels", "Limit how many labels appear on a card. Hover the overflow badge to see the rest."), {
+    this.slider(this.row("labels.maxVisible", t("modals.appearance.labelMax"), t("modals.appearance.labelMaxDesc")), {
       min: 0, max: MAX_VISIBLE_LABELS_LIMIT, step: 1, value: labels.maxVisible, format: labelLimitText,
       patch: (value) => ({ labels: { maxVisible: value } }),
     });
@@ -435,135 +459,137 @@ class BoardAppearanceModal extends Modal {
    */
   renderCodes(appearance) {
     const codes = appearance.codes;
-    this.heading("Card codes", "A template that numbers its cards stamps each one with a code like BUG-014. Every code on this board is drawn the same way.");
+    this.heading(t("modals.appearance.section.codes"), t("modals.appearance.codesIntro"));
 
-    this.codeStyleGroup = choiceGroup("ot-segmented ot-appearance-choice", "Code style", CODE_STYLES.map((style) => ({
+    this.codeStyleGroup = choiceGroup("ot-segmented ot-appearance-choice", t("modals.appearance.codeStyle"), CODE_STYLES.map((style) => ({
       value: style,
-      label: CODE_STYLE_LABELS[style],
+      label: t(CODE_STYLE_KEYS[style]),
       render: (button) => button.append(cardCodeChip(SAMPLE_CODE, { style })),
     })), codes.style, (style) => this.update({ codes: { style } }));
     if (codes.color) this.codeStyleGroup.style.setProperty("--ot-code-color", codes.color);
-    this.row("codes.style", "Style", "Outlined, filled, softly tinted, or plain text.").controlEl.append(this.codeStyleGroup);
+    this.row("codes.style", t("modals.appearance.style"), t("modals.appearance.styleDesc")).controlEl.append(this.codeStyleGroup);
 
-    const colors = choiceGroup("ot-code-colors", "Code color", [
+    const colors = choiceGroup("ot-code-colors", t("modals.appearance.codeColor"), [
       // The accent dot is painted by the stylesheet, so it has nothing to render.
-      { value: "", label: "Accent (theme color)", render: () => {} },
+      { value: "", label: t("modals.appearance.accentColor"), render: () => {} },
       ...LIST_COLORS.map((color, index) => ({
         value: color,
-        label: COLOR_NAMES[index] || color,
+        label: COLOR_NAME_KEYS[index] ? t(COLOR_NAME_KEYS[index]) : color,
         render: (button) => button.style.setProperty("--ot-swatch", color),
       })),
     ], codes.color, (color) => this.update({ codes: { color } }));
-    this.row("codes.color", "Color", "The theme's accent, or one of the palette.").controlEl.append(colors);
+    this.row("codes.color", t("modals.appearance.color"), t("modals.appearance.colorDesc")).controlEl.append(colors);
 
-    const placement = choiceGroup("ot-segmented ot-appearance-choice", "Code placement", CODE_PLACEMENTS.map((value) => ({
+    const placement = choiceGroup("ot-segmented ot-appearance-choice", t("modals.appearance.codePlacement"), CODE_PLACEMENTS.map((value) => ({
       value,
-      label: CODE_PLACEMENT_LABELS[value],
+      label: t(CODE_PLACEMENT_KEYS[value]),
     })), codes.placement, (value) => this.update({ codes: { placement: value } }));
-    this.row("codes.placement", "Placement", "In front of the title, or on a line of its own above it.").controlEl.append(placement);
+    this.row("codes.placement", t("modals.appearance.placement"), t("modals.appearance.placementDesc")).controlEl.append(placement);
   }
 
   renderColumns(appearance) {
     const lists = appearance.lists;
-    this.heading("Columns");
-    this.row("lists.useTheme", "Use theme column color", lists.useTheme
-      ? "Columns follow the Obsidian theme. Turn off to choose their color."
-      : "Columns use the color below.")
+    this.heading(t("modals.appearance.section.columns"));
+    this.row("lists.useTheme", t("modals.appearance.listsUseTheme"), lists.useTheme
+      ? t("modals.appearance.listsUseThemeOn")
+      : t("modals.appearance.listsUseThemeOff"))
       .addToggle((toggle) => toggle.setValue(lists.useTheme)
         .onChange((value) => this.update({ lists: { useTheme: value } }, { rerender: true })));
-    this.row("lists.background", "Column color").addColorPicker((picker) => picker
+    this.row("lists.background", t("modals.appearance.columnColor")).addColorPicker((picker) => picker
       .setValue(lists.background).setDisabled(lists.useTheme)
       .onChange((value) => this.update({ lists: { background: value } }, { debounce: true })));
-    this.slider(this.row("lists.borderRadius", "Corners"), {
+    this.slider(this.row("lists.borderRadius", t("modals.appearance.corners")), {
       min: 0, max: 24, step: 1, value: lists.borderRadius, format: px,
       patch: (value) => ({ lists: { borderRadius: value } }),
     });
-    this.slider(this.row("lists.columnGap", "Space between columns"), {
+    this.slider(this.row("lists.columnGap", t("modals.appearance.columnGap")), {
       min: 0, max: 40, step: 1, value: lists.columnGap, format: px,
       patch: (value) => ({ lists: { columnGap: value } }),
     });
-    this.slider(this.row("lists.topBorderWidth", "Top border", "A band in the column's color along its top edge."), {
+    this.slider(this.row("lists.topBorderWidth", t("modals.appearance.topBorder"), t("modals.appearance.topBorderDesc")), {
       min: 0, max: 12, step: 1, value: lists.topBorderWidth, format: px,
       patch: (value) => ({ lists: { topBorderWidth: value } }),
     });
-    this.row("lists.showColorDot", "Show color dot", "A dot in the column's color beside its name.").addToggle((toggle) => toggle
+    this.row("lists.showColorDot", t("modals.appearance.showColorDot"), t("modals.appearance.showColorDotDesc")).addToggle((toggle) => toggle
       .setValue(lists.showColorDot)
       .onChange((value) => this.update({ lists: { showColorDot: value } })));
   }
 
   renderLayout(appearance) {
-    this.heading("Layout and typography");
-    this.row("colorScheme", "Content contrast", "The board's text colors, independent of the Obsidian theme.").addDropdown((dropdown) => dropdown
-      .addOption("theme", "Follow Obsidian theme")
-      .addOption("dark", "Light text on dark surfaces")
-      .addOption("light", "Dark text on light surfaces")
+    this.heading(t("modals.appearance.section.layout"));
+    this.row("colorScheme", t("modals.appearance.contentContrast"), t("modals.appearance.contentContrastDesc")).addDropdown((dropdown) => dropdown
+      .addOption("theme", t("modals.appearance.contrastTheme"))
+      .addOption("dark", t("modals.appearance.contrastDark"))
+      .addOption("light", t("modals.appearance.contrastLight"))
       .setValue(appearance.colorScheme)
       .onChange((value) => this.update({ colorScheme: value })));
-    this.row("density", "Density", "How much room columns and cards take.").addDropdown((dropdown) => dropdown
-      .addOption("compact", "Compact").addOption("normal", "Normal").addOption("comfortable", "Comfortable")
+    this.row("density", t("modals.appearance.density"), t("modals.appearance.densityDesc")).addDropdown((dropdown) => dropdown
+      .addOption("compact", t("modals.appearance.densityCompact"))
+      .addOption("normal", t("modals.appearance.densityNormal"))
+      .addOption("comfortable", t("modals.appearance.densityComfortable"))
       .setValue(appearance.density)
       .onChange((value) => this.update({ density: value })));
-    this.slider(this.row("fontScale", "Text scale"), {
+    this.slider(this.row("fontScale", t("modals.appearance.textScale")), {
       min: 0.85, max: 1.4, step: 0.05, value: appearance.fontScale, format: times,
       patch: (value) => ({ fontScale: value }),
     });
-    this.row("motion.enabled", "Animations", "Movement when cards and columns change.").addToggle((toggle) => toggle
+    this.row("motion.enabled", t("modals.appearance.animations"), t("modals.appearance.animationsDesc")).addToggle((toggle) => toggle
       .setValue(appearance.motion.enabled)
       .onChange((value) => this.update({ motion: { enabled: value } })));
   }
 
   /** Saving, applying and copying whole looks: the rare actions, kept at the end. */
   renderReuse(board) {
-    this.heading("Save and reuse");
+    this.heading(t("modals.appearance.section.reuse"));
     const presets = this.plugin.getAppearancePresets();
     let selectedPresetId = presets[0] ? presets[0].id : "";
-    const saved = this.row("presets", "Saved presets", presets.length
-      ? "Apply a look you saved, or save this board's look to use it on other boards."
-      : "Save this board's look to use it on other boards.");
+    const saved = this.row("presets", t("modals.appearance.savedPresets"), presets.length
+      ? t("modals.appearance.savedPresetsSome")
+      : t("modals.appearance.savedPresetsNone"));
     if (presets.length) {
       saved.addDropdown((dropdown) => {
         presets.forEach((preset) => dropdown.addOption(preset.id, preset.name));
         dropdown.setValue(selectedPresetId).onChange((value) => { selectedPresetId = value; });
       });
-      saved.addButton((button) => button.setButtonText("Apply").onClick(async () => {
+      saved.addButton((button) => button.setButtonText(t("modals.common.apply")).onClick(async () => {
         const preset = presets.find((item) => item.id === selectedPresetId);
         if (!preset) return;
-        if (!await this.confirmReplace(`Apply the preset "${preset.name}" to this board?`)) return;
+        if (!await this.confirmReplace(t("modals.appearance.applyPresetQuestion", { name: preset.name }))) return;
         await this.plugin.applyCustomAppearancePreset(this.boardId, preset.id);
         this.render();
       }));
-      saved.addButton((button) => button.setButtonText("Delete").setWarning().onClick(async () => {
+      saved.addButton((button) => button.setButtonText(t("modals.common.delete")).setWarning().onClick(async () => {
         const preset = presets.find((item) => item.id === selectedPresetId);
         if (!preset) return;
-        const confirmed = await confirmAction(this.app, "Delete appearance preset", `Delete the preset "${preset.name}"? Boards that used it keep their look.`);
+        const confirmed = await confirmAction(this.app, t("modals.appearance.deletePresetTitle"), t("modals.appearance.deletePresetMessage", { name: preset.name }));
         if (!confirmed) return;
         await this.plugin.deleteAppearancePreset(preset.id);
         this.render();
       }));
     }
-    saved.addButton((button) => button.setButtonText("Save as preset…").onClick(() => {
-      new TextPromptModal(this.app, "Save appearance", "Preset name", "", async (name) => {
+    saved.addButton((button) => button.setButtonText(t("modals.appearance.saveAsPreset")).onClick(() => {
+      new TextPromptModal(this.app, t("modals.appearance.savePresetTitle"), t("modals.appearance.savePresetPlaceholder"), "", async (name) => {
         const preset = await this.plugin.saveAppearancePreset(name, this.plugin.getBoardAppearance(this.boardId));
         if (!preset) return;
-        new Notice(`Appearance preset "${preset.name}" saved.`);
+        new Notice(t("modals.appearance.presetSavedNotice", { name: preset.name }));
         this.render();
       }).open();
     }));
 
     const others = this.plugin.data.boards.filter((item) => item.id !== board.id);
     let sourceBoardId = others[0] ? others[0].id : "";
-    const copy = this.row("copy", "Copy from another board", others.length
-      ? "Replace this board's appearance with another board's."
-      : "Create another board to copy its appearance.");
+    const copy = this.row("copy", t("modals.appearance.copyFromBoard"), others.length
+      ? t("modals.appearance.copyFromBoardSome")
+      : t("modals.appearance.copyFromBoardNone"));
     if (!others.length) return;
     copy.addDropdown((dropdown) => {
       others.forEach((item) => dropdown.addOption(item.id, item.name));
       dropdown.setValue(sourceBoardId).onChange((value) => { sourceBoardId = value; });
     });
-    copy.addButton((button) => button.setButtonText("Copy appearance").onClick(async () => {
+    copy.addButton((button) => button.setButtonText(t("modals.appearance.copyButton")).onClick(async () => {
       const source = others.find((item) => item.id === sourceBoardId);
       if (!source) return;
-      if (!await this.confirmReplace(`Copy the appearance of "${source.name}" onto this board?`)) return;
+      if (!await this.confirmReplace(t("modals.appearance.copyQuestion", { name: source.name }))) return;
       await this.plugin.copyBoardAppearance(this.boardId, source.id);
       this.render();
     }));
@@ -571,8 +597,8 @@ class BoardAppearanceModal extends Modal {
 
   /** Replacing a look is one click and has no undo, so it asks first. */
   confirmReplace(question) {
-    return confirmAction(this.app, "Replace this board's appearance", `${question} The current look is replaced; save it as a preset first if you want it back.`, {
-      confirmText: "Replace",
+    return confirmAction(this.app, t("modals.appearance.replaceTitle"), t("modals.appearance.replaceMessage", { question }), {
+      confirmText: t("modals.common.replace"),
       confirmIcon: "palette",
       warning: "",
     });
@@ -582,13 +608,13 @@ class BoardAppearanceModal extends Modal {
     const actions = createElement("div", "ot-modal-actions");
     // Keyed like a settings row, so focus comes back to Reset after it redraws.
     actions.dataset.otSetting = "actions";
-    const reset = createElement("button", "mod-warning", "Reset this board");
-    const done = createElement("button", "mod-cta", "Done");
+    const reset = createElement("button", "mod-warning", t("modals.appearance.resetBoard"));
+    const done = createElement("button", "mod-cta", t("modals.common.done"));
     reset.type = "button";
     done.type = "button";
     reset.addEventListener("click", async () => {
-      const confirmed = await confirmAction(this.app, "Reset this board", "Reset every appearance setting of this board to the Obsidian theme look? Saved presets are kept.", {
-        confirmText: "Reset",
+      const confirmed = await confirmAction(this.app, t("modals.appearance.resetBoard"), t("modals.appearance.resetMessage"), {
+        confirmText: t("modals.common.reset"),
         confirmIcon: "rotate-ccw",
       });
       if (!confirmed) return;

@@ -5,11 +5,11 @@ const {
   DEPENDENCY_BLOCK_TOTAL,
   cleanColor,
   dependencyGate,
+  getLocale,
+  t,
   textLine,
 } = require("../helpers");
 const { alertAction, confirmAction } = require("../modals");
-
-const UNTITLED_CARD = "Untitled card";
 
 const cardDependencyMethods = {
   dependencyGateFor(dependencies) {
@@ -33,7 +33,7 @@ const cardDependencyMethods = {
     const board = this.findBoard(card && card.boardId);
     const list = this.findList(card && card.listId, board);
     return {
-      title: textLine(card && card.title) || UNTITLED_CARD,
+      title: textLine(card && card.title) || t("core.untitledCard"),
       boardName: board && board.id !== contextBoardId ? board.name : "",
       listTitle: (list && list.title) || "",
       listColor: cleanColor(list && list.color),
@@ -55,7 +55,7 @@ const cardDependencyMethods = {
     const chosen = new Set(chosenCardIds);
     return Object.values(this.data.cards)
       .filter((card) => card.id !== excludeCardId && !chosen.has(card.id))
-      .sort((first, second) => textLine(first.title).localeCompare(textLine(second.title)));
+      .sort((first, second) => textLine(first.title).localeCompare(textLine(second.title), getLocale()));
   },
 
   /**
@@ -67,21 +67,20 @@ const cardDependencyMethods = {
   async confirmDependencyGate(gate) {
     if (!gate || gate.mode === DEPENDENCY_BLOCK_NONE) return true;
 
-    const names = gate.pending.map((entry) => entry.title || UNTITLED_CARD);
+    const names = gate.pending.map((entry) => entry.title || t("core.untitledCard"));
     const single = names.length === 1;
-    const subject = single ? "this card is" : "these cards are";
     if (gate.mode === DEPENDENCY_BLOCK_TOTAL) {
-      const reason = `This action can’t be performed until ${subject} completed:`;
-      await alertAction(this.app, "Action blocked", reason, names);
+      const reason = t(single ? "core.dependency.blockedReasonOne" : "core.dependency.blockedReasonMany");
+      await alertAction(this.app, t("core.dependency.blockedTitle"), reason, names);
       return false;
     }
 
     // The Cancel / Continue pair is the question, so the message only has to
     // say what is unfinished.
-    const title = single ? "Dependency not met" : "Dependencies not met";
-    return confirmAction(this.app, title, `${single ? "This card is" : "These cards are"} not completed yet:`, {
+    const title = t(single ? "core.dependency.notMetTitleOne" : "core.dependency.notMetTitleMany");
+    return confirmAction(this.app, title, t(single ? "core.dependency.notMetMessageOne" : "core.dependency.notMetMessageMany"), {
       details: names,
-      confirmText: "Continue",
+      confirmText: t("core.dependency.continue"),
       confirmIcon: "arrow-right",
       danger: false,
       warning: "",

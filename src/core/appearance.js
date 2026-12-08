@@ -8,6 +8,7 @@ const {
   isImagePath,
   normalizeCodeLook,
   normalizeLabelLook,
+  t,
   textLine,
   uid,
 } = require("../helpers");
@@ -156,11 +157,11 @@ const appearanceMethods = {
 
   async importAppearanceBackground(file) {
     if (!file || typeof file.arrayBuffer !== "function" || !isImagePath(file.name)) {
-      throw new Error("Choose a supported image file.");
+      throw new Error(t("core.appearance.unsupportedImage"));
     }
     const adapter = this.app.vault.adapter;
     if (!adapter || !adapter.exists || !adapter.writeBinary || !adapter.mkdir) {
-      throw new Error("This Obsidian storage adapter cannot import images.");
+      throw new Error(t("core.appearance.adapterCannotImport"));
     }
     const folder = this.getAppearanceAssetFolder();
     const parentFolder = folder.slice(0, folder.lastIndexOf("/"));

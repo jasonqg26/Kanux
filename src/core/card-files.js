@@ -13,63 +13,118 @@ const {
   labelsToFrontmatter,
   parseCardMarkdown,
   serializeDependencies,
+  t,
   textLine,
 } = require("../helpers");
 
+function parentFolder(filePath) {
+  const clean = String(filePath || "").replace(/^\/+|\/+$/g, "");
+  const slashIndex = clean.lastIndexOf("/");
+  return slashIndex === -1 ? "" : clean.slice(0, slashIndex);
+}
+
 const cardFileMethods = {
+  normalizeBoardsFolder(value) {
+    return String(value || "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .map((part) => part.trim())
+      .filter((part) => part && part !== "." && part !== "..")
+      .join("/");
+  },
+
+  getDefaultBoardsFolder() {
+    return this.normalizeBoardsFolder(this.data && this.data.defaultBoardsFolder);
+  },
+
+  async setDefaultBoardsFolder(value) {
+    const next = this.normalizeBoardsFolder(value);
+    if (!this.data) this.data = {};
+    if (next === this.getDefaultBoardsFolder()) return false;
+    this.data.defaultBoardsFolder = next;
+    await this.saveData(this.data);
+    return true;
+  },
+
   async ensureBoardFolder(board) {
     if (!board) return;
     if (!board.folderPath) board.folderPath = await this.nextBoardFolder(board.name);
-    if (!this.app.vault.getAbstractFileByPath(board.folderPath)) {
-      await this.app.vault.createFolder(board.folderPath);
+    await this.ensureFolderExists(board.folderPath);
+  },
+
+  async ensureFolderExists(folderPath) {
+    const clean = String(folderPath || "").replace(/^\/+|\/+$/g, "");
+    if (!clean) return;
+    let current = "";
+    for (const part of clean.split("/")) {
+      if (!part) continue;
+      current = current ? `${current}/${part}` : part;
+      if (!this.app.vault.getAbstractFileByPath(current)) {
+        await this.app.vault.createFolder(current).catch(() => {});
+      }
     }
   },
 
-  async nextBoardFolder(name, currentPath) {
+  resolveCardFolder(currentPath, board, options = {}) {
+    if (!currentPath) {
+      return board && board.folderPath ? `${board.folderPath}/cards` : "";
+    }
+    const currentDir = parentFolder(currentPath);
+    if (options.migrateLegacyRoot && board && board.folderPath && currentDir === board.folderPath) {
+      return `${board.folderPath}/cards`;
+    }
+    return currentDir;
+  },
+
+  async nextBoardFolder(name, currentPath, parentFolderOverride) {
     const base = cardFileBaseName(name || "Task Board");
-    let path = base;
+    const parent = currentPath
+      ? parentFolder(currentPath)
+      : (parentFolderOverride !== undefined
+        ? this.normalizeBoardsFolder(parentFolderOverride)
+        : this.getDefaultBoardsFolder());
+    const buildPath = (suffix = "") => (parent ? `${parent}/${base}${suffix}` : `${base}${suffix}`);
+    let path = buildPath();
     let index = 2;
     while (path !== currentPath && this.app.vault.getAbstractFileByPath(path)) {
-      path = `${base} ${index}`;
+      path = buildPath(` ${index}`);
       index += 1;
     }
     return path;
   },
 
   /**
-   * Finds a unique path in a board folder, allowing the current path during rename.
+   * Finds a unique path for a card note, keeping its current folder unless
+   * migrating a legacy root card or creating a brand-new note.
    */
-  async nextCardPath(title, currentPath, board = null) {
+  async nextCardPath(title, currentPath, board = null, options = {}) {
     const targetBoard = board || this.findBoardForCard(Object.values(this.data.cards).find((card) => card.filePath === currentPath)) || this.getBoard();
     if (!targetBoard) return `${cardFileBaseName(title)}.md`;
-    await this.ensureBoardFolder(targetBoard);
 
-    // Card notes live in a "cards" subfolder so the board root stays tidy
-    // (index + cards/ + attachments/), Trello-like.
-    const cardsDir = `${targetBoard.folderPath}/cards`;
-    if (!this.app.vault.getAbstractFileByPath(cardsDir)) {
-      await this.app.vault.createFolder(cardsDir).catch(() => {});
-    }
+    if (!currentPath) await this.ensureBoardFolder(targetBoard);
+    const targetDir = this.resolveCardFolder(currentPath, targetBoard, options);
+    if (targetDir) await this.ensureFolderExists(targetDir);
 
     const base = cardFileBaseName(title);
-    let path = `${cardsDir}/${base}.md`;
+    const buildPath = (suffix = "") => (targetDir ? `${targetDir}/${base}${suffix}.md` : `${base}${suffix}.md`);
+    let path = buildPath();
     let index = 2;
     while (path !== currentPath && this.app.vault.getAbstractFileByPath(path)) {
-      path = `${cardsDir}/${base} ${index}.md`;
+      path = buildPath(` ${index}`);
       index += 1;
     }
     return path;
   },
 
-  async normalizeCardFilePaths() {
+  async normalizeCardFilePaths(options = {}) {
     let changed = false;
     for (const card of Object.values(this.data.cards)) {
-      if (await this.normalizeCardFilePath(card)) changed = true;
+      if (await this.normalizeCardFilePath(card, options)) changed = true;
     }
     return changed;
   },
 
-  async normalizeCardFilePath(card) {
+  async normalizeCardFilePath(card, options = {}) {
     if (!card || !card.title || !card.filePath) return false;
 
     const file = this.app.vault.getAbstractFileByPath(card.filePath);
@@ -81,8 +136,9 @@ const cardFileMethods = {
     // card's id, it's the same card that arrived as a create+delete from a sync
     // (which has no rename concept). Adopt it and trash our copy — never bump to
     // "<title> 2.md", which would mint a permanent cross-device duplicate.
-    const desired = board && board.folderPath
-      ? `${board.folderPath}/cards/${cardFileBaseName(card.title)}.md`
+    const targetDir = this.resolveCardFolder(card.filePath, board, options);
+    const desired = targetDir
+      ? `${targetDir}/${cardFileBaseName(card.title)}.md`
       : `${cardFileBaseName(card.title)}.md`;
     if (desired !== card.filePath) {
       const occupant = this.app.vault.getAbstractFileByPath(desired);
@@ -97,7 +153,7 @@ const cardFileMethods = {
       }
     }
 
-    const nextPath = await this.nextCardPath(card.title, card.filePath, board);
+    const nextPath = await this.nextCardPath(card.title, card.filePath, board, options);
     if (nextPath === card.filePath) return false;
 
     // renameFile, not vault.rename: Obsidian rewrites every wikilink that points
@@ -237,6 +293,7 @@ const cardFileMethods = {
       `assignees: ${assigneesToFrontmatter(card.assignees)}`,
       `depends-on: ${serializeDependencies(card.dependencies)}`,
       `completed: ${card.completed ? "true" : "false"}`,
+      `archived: ${card.archived ? "true" : "false"}`,
       `start: ${cleanDate(card.startDate)}`,
       `due: ${cleanDate(card.dueDate)}`,
       "---",
@@ -253,6 +310,7 @@ const cardFileMethods = {
 
     const file = this.app.vault.getAbstractFileByPath(card.filePath);
     if (!file || file.extension !== "md") {
+      await this.ensureFolderExists(parentFolder(card.filePath));
       await this.app.vault.create(card.filePath, markdown);
       this.diskSignatures.set(card.id, markdown);
       return;
@@ -281,7 +339,7 @@ const cardFileMethods = {
       // Don't let a user's edit vanish silently; the resync below repaints the
       // board with what's actually on disk.
       if (!options.bulk && changedUnderUs) {
-        new Notice("This card changed elsewhere — your edit wasn't saved. Reopen it to see the latest.");
+        new Notice(t("core.cardFile.changedElsewhere"));
       }
       this.queueResync();
       return;

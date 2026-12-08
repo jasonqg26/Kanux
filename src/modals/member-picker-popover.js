@@ -7,6 +7,7 @@ const {
   memberKey,
   pickMemberColor,
   renderIcon,
+  t,
 } = require("../helpers");
 
 let activeMemberPopover = null;
@@ -55,7 +56,7 @@ function openKanuxMembersSettings(app, plugin) {
     if (typeof setting.openTabById === "function") setting.openTabById(pluginId);
     return;
   }
-  new Notice("Open Settings > Kanux > Members to manage vault members.");
+  new Notice(t("modals.members.openSettingsNotice"));
 }
 
 function closeMemberPickerPopover() {
@@ -116,7 +117,7 @@ function buildUnassignedRow({ isSelected, onActivate }) {
   row.type = "button";
   const glyph = createElement("span", "ot-member-picker-unassign-icon");
   renderIcon(glyph, "user-x");
-  row.append(glyph, createElement("span", "ot-popover-label", "Unassigned"));
+  row.append(glyph, createElement("span", "ot-popover-label", t("modals.members.unassigned")));
   if (isSelected) {
     const check = createElement("span", "ot-popover-check");
     renderIcon(check, "check");
@@ -135,7 +136,7 @@ function buildCreateMemberRow(name, onActivate) {
   const preview = createElement("span", "ot-card-avatar is-initials");
   preview.style.setProperty("--ot-avatar-color", pickMemberColor(name));
   preview.textContent = initials(name);
-  const label = createElement("span", "ot-popover-label", `Add "${name}"`);
+  const label = createElement("span", "ot-popover-label", t("modals.members.addNamed", { name }));
   const plus = createElement("span", "ot-member-picker-create-icon");
   renderIcon(plus, "plus");
   row.append(preview, label, plus);
@@ -173,8 +174,8 @@ function openMemberPickerPopover({
   const header = createElement("div", "ot-member-picker-header");
   const search = createElement("input", "ot-member-picker-search");
   search.type = "search";
-  search.placeholder = "Search or add member...";
-  search.setAttribute("aria-label", "Search or add member");
+  search.placeholder = t("modals.members.searchPlaceholder");
+  search.setAttribute("aria-label", t("modals.members.searchAria"));
   header.append(search);
 
   const optionsEl = createElement("div", "ot-member-picker-options");
@@ -186,7 +187,7 @@ function openMemberPickerPopover({
     manageBtn.type = "button";
     const iconEl = createElement("span", "ot-member-picker-manage-icon");
     renderIcon(iconEl, "users");
-    manageBtn.append(iconEl, createElement("span", "", "Manage members"));
+    manageBtn.append(iconEl, createElement("span", "", t("modals.members.manage")));
     manageBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       closeMemberPickerPopover();
@@ -287,7 +288,7 @@ function openMemberPickerPopover({
     }
 
     if (!interactiveRows.length) {
-      optionsEl.append(createElement("div", "ot-popover-empty", "Type a name above to add a member."));
+      optionsEl.append(createElement("div", "ot-popover-empty", t("modals.members.emptyHint")));
     }
     positionPopover(pop, anchor);
   };

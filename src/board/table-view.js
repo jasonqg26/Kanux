@@ -13,6 +13,7 @@ const {
   dateRangeLabel,
   hasDragType,
   memberKey,
+  t,
   textButton,
   textLine,
 } = require("../helpers");
@@ -32,11 +33,12 @@ const tableViewMethods = {
   // is always the fixed first field. Definitions live here; per-board layout
   // (order / hidden / widths) is a per-device preference in data.json.
   tableColumnDefs() {
+    const teamMode = !this.plugin || typeof this.plugin.isTeamModeEnabled !== "function" || this.plugin.isTeamModeEnabled();
     return [
-      { key: "status", label: "List" },
-      { key: "assignee", label: "Assignee" },
-      { key: "dates", label: "Dates" },
-      { key: "labels", label: "Labels" },
+      { key: "status", label: t("table.col.list") },
+      ...(teamMode ? [{ key: "assignee", label: t("table.col.assignee") }] : []),
+      { key: "dates", label: t("table.col.dates") },
+      { key: "labels", label: t("table.col.labels") },
     ];
   },
 
@@ -93,11 +95,11 @@ const tableViewMethods = {
     const defs = this.tableColumnDefs();
     const visible = cfg.order.filter((key) => !cfg.hidden.has(key));
     const state = this.getTableState(board);
-    const { rows, availableLabels } = this.collectTableData(board, state);
+    const { rows, availableLabels, availableMembers } = this.collectTableData(board, state);
 
     const view = createElement("div", "ot-table-view");
     let paint = () => {};
-    const controls = this.buildTableControls({ board, state, availableLabels, onChange: () => paint() });
+    const controls = this.buildTableControls({ board, state, availableLabels, availableMembers, onChange: () => paint() });
 
     const { wrap, tbody } = this.buildTableGrid({ board, cfg, defs, visible });
     const empty = createElement("div", "ot-table-empty");
@@ -105,11 +107,16 @@ const tableViewMethods = {
     paint = () => {
       const filtered = this.filterAndSortTableRows(rows, state);
       tbody.replaceChildren(...filtered.map(({ card, list }) => this.renderTableRow(card, list, board, visible)));
-      const activeFilters = !!state.query || state.listId !== "all" || state.completion !== "all" || state.sort !== "board" || state.labelKeys.length > 0;
+      const activeFilters = this.activeFilterCount(state) > 0 || state.sort !== "board";
       controls.syncLabelFilter();
-      controls.summary.textContent = `${filtered.length} of ${rows.length} ${rows.length === 1 ? "card" : "cards"}`;
+      controls.syncMemberFilter();
+      controls.summary.textContent = t("table.summary", {
+        filtered: filtered.length,
+        total: rows.length,
+        cardsLabel: rows.length === 1 ? t("board.home.cardOne") : t("board.home.cardMany"),
+      });
       controls.clear.disabled = !activeFilters;
-      empty.textContent = rows.length ? "No cards match the current filters." : "No cards yet. Add one below.";
+      empty.textContent = rows.length ? t("table.emptyFiltered") : t("table.emptyNoCards");
       empty.hidden = filtered.length > 0;
     };
 
@@ -163,7 +170,7 @@ const tableViewMethods = {
   buildTableNameHeader(board, cfg, nameCol) {
     const header = createElement("th", "ot-th ot-th-name");
     const inner = createElement("div", "ot-th-inner");
-    inner.append(createElement("span", "ot-th-label", "Card"));
+    inner.append(createElement("span", "ot-th-label", t("table.col.card")));
     header.append(inner, this.buildColResize(nameCol, () => {
       cfg.nameWidth = parseInt(nameCol.style.width, 10) || cfg.nameWidth;
       this.persistTableConfig(board, cfg);
@@ -207,15 +214,15 @@ const tableViewMethods = {
 
     const menuButton = createElement("button", "ot-th-menu");
     menuButton.type = "button";
-    menuButton.title = "Field options";
+    menuButton.title = t("table.fieldOptions");
     try { setIcon(menuButton, "chevron-down"); } catch (error) { menuButton.textContent = "▾"; }
     menuButton.draggable = false;
     menuButton.addEventListener("click", (event) => {
       event.stopPropagation();
       const menu = new Menu();
-      menu.addItem((item) => item.setTitle("Move left").setIcon("arrow-left").onClick(() => this.moveColumn(board, cfg, key, -1)));
-      menu.addItem((item) => item.setTitle("Move right").setIcon("arrow-right").onClick(() => this.moveColumn(board, cfg, key, 1)));
-      menu.addItem((item) => item.setTitle("Hide field").setIcon("eye-off").onClick(() => {
+      menu.addItem((item) => item.setTitle(t("table.moveLeft")).setIcon("arrow-left").onClick(() => this.moveColumn(board, cfg, key, -1)));
+      menu.addItem((item) => item.setTitle(t("table.moveRight")).setIcon("arrow-right").onClick(() => this.moveColumn(board, cfg, key, 1)));
+      menu.addItem((item) => item.setTitle(t("table.hideField")).setIcon("eye-off").onClick(() => {
         cfg.hidden.add(key);
         this.persistTableConfig(board, cfg);
         this.render();
@@ -262,14 +269,14 @@ const tableViewMethods = {
     const th = createElement("th", "ot-th ot-th-add");
     const button = createElement("button", "ot-th-add-btn");
     button.type = "button";
-    button.title = "Show a field";
+    button.title = t("table.showField");
     try { setIcon(button, "plus"); } catch (error) { button.textContent = "+"; }
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       const hidden = cfg.order.filter((key) => cfg.hidden.has(key));
       const menu = new Menu();
       if (!hidden.length) {
-        menu.addItem((item) => item.setTitle("All fields shown").setDisabled(true));
+        menu.addItem((item) => item.setTitle(t("table.allFieldsShown")).setDisabled(true));
       } else {
         hidden.forEach((key) => {
           const label = (defs.find((def) => def.key === key) || {}).label || key;
@@ -300,7 +307,7 @@ const tableViewMethods = {
     row.dataset.cardId = card.id;
     row.style.setProperty("--ot-row-list-color", list.color || "var(--interactive-accent)");
     row.tabIndex = 0;
-    row.setAttribute("aria-label", `Open ${card.title}`);
+    row.setAttribute("aria-label", t("table.openCardAria", { title: card.title }));
     if (card.completed) row.classList.add("is-completed");
     if (card.completed && this.plugin.completedAnimationCardId === card.id) {
       row.classList.add("is-just-completed");
@@ -309,6 +316,10 @@ const tableViewMethods = {
     }
     if (lockHolder) row.classList.add("is-locked");
     row.addEventListener("click", () => new CardModal(this.app, this.plugin, card.id).open());
+    row.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      this.showCardMenu(event, card);
+    });
     row.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
       event.preventDefault();
@@ -334,7 +345,7 @@ const tableViewMethods = {
     const complete = createElement("div", "ot-table-check");
     complete.setAttribute("role", "checkbox");
     complete.setAttribute("aria-checked", card.completed ? "true" : "false");
-    complete.setAttribute("aria-label", card.completed ? "Mark as incomplete" : "Mark as complete");
+    complete.setAttribute("aria-label", card.completed ? t("board.card.markIncomplete") : t("board.card.markComplete"));
     complete.addEventListener("click", async (event) => {
       event.stopPropagation();
       if (lockHolder) return this.notifyCardLocked(lockHolder);
@@ -400,7 +411,7 @@ const tableViewMethods = {
     const cell = createElement("td", "ot-td ot-td-status");
     const pill = this.buildStatusPill(list);
     pill.classList.add("is-clickable");
-    pill.title = "Move to another list";
+    pill.title = t("table.cell.moveList");
     pill.addEventListener("click", (event) => {
       event.stopPropagation();
       if (lockHolder) return this.notifyCardLocked(lockHolder);
@@ -413,7 +424,7 @@ const tableViewMethods = {
   renderAssigneeCell(card, lockHolder) {
     const cell = createElement("td", "ot-td ot-td-assignee");
     const trigger = createElement("div", "ot-cell-edit");
-    trigger.title = "Assign members";
+    trigger.title = t("table.cell.assignMembers");
     const avatars = this.renderCardAssignees(card);
     if (avatars.childElementCount) trigger.append(avatars);
     else trigger.append(createElement("span", "ot-td-empty", "＋"));
@@ -430,14 +441,14 @@ const tableViewMethods = {
     const cell = createElement("td", "ot-td ot-td-dates");
     const dates = dateRangeLabel(card.startDate, card.dueDate);
     const trigger = createElement("div", "ot-cell-edit");
-    trigger.title = "Edit dates";
+    trigger.title = t("table.cell.editDates");
     if (dates) {
       const dateLabel = createElement("span", "ot-table-date", dates);
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       if (card.dueDate && card.dueDate < today && !card.completed) {
         dateLabel.classList.add("is-overdue");
-        dateLabel.title = "Overdue";
+        dateLabel.title = t("table.cell.overdue");
       }
       trigger.append(dateLabel);
     }
@@ -454,7 +465,7 @@ const tableViewMethods = {
   renderLabelsCell(card, lockHolder) {
     const cell = createElement("td", "ot-td ot-td-labels");
     const trigger = createElement("div", "ot-cell-edit ot-cell-labels");
-    trigger.title = "Edit labels";
+    trigger.title = t("table.cell.editLabels");
     (card.labels || []).forEach((label) => {
       const pill = createElement("span", "ot-card-label", label.name);
       pill.style.backgroundColor = label.color;
@@ -529,8 +540,8 @@ const tableViewMethods = {
     if (!board.lists.length) {
       const empty = createElement("div", "ot-table-creator-empty");
       empty.append(
-        createElement("span", "", "Add a list before creating cards."),
-        textButton("plus", "Add list", () => this.plugin.addList())
+        createElement("span", "", t("table.composer.emptyHint")),
+        textButton("plus", t("board.toolbar.addList"), () => this.plugin.addList())
       );
       creator.append(empty);
       return creator;
@@ -538,22 +549,22 @@ const tableViewMethods = {
 
     const form = createElement("form", "ot-table-composer");
     const inputWrap = createElement("label", "ot-table-composer-field ot-table-composer-title");
-    inputWrap.append(createElement("span", "", "Card title"));
+    inputWrap.append(createElement("span", "", t("table.composer.cardTitle")));
     const input = createElement("input", "ot-table-composer-input");
     input.type = "text";
-    input.placeholder = "What should this card be called?";
+    input.placeholder = t("table.composer.titlePlaceholder");
     input.autocomplete = "off";
     inputWrap.append(input);
 
     const statusWrap = createElement("label", "ot-table-composer-field ot-table-composer-status");
-    statusWrap.append(createElement("span", "", "List"));
+    statusWrap.append(createElement("span", "", t("table.composer.list")));
     const status = createElement("select", "ot-table-composer-select");
     board.lists.forEach((list) => status.append(new Option(list.title, list.id)));
     const tableState = this.tableStates.get(board.id);
     if (tableState && board.lists.some((list) => list.id === tableState.listId)) status.value = tableState.listId;
     statusWrap.append(status);
 
-    const add = createElement("button", "mod-cta ot-table-composer-submit", "Add card");
+    const add = createElement("button", "mod-cta ot-table-composer-submit", t("table.composer.addCard"));
     add.type = "submit";
     addButtonIcon(add, "plus");
     form.append(inputWrap, statusWrap, add);

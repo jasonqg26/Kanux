@@ -1,5 +1,5 @@
 const { Modal } = require("obsidian");
-const { createElement, textLine } = require("../helpers");
+const { createElement, t, textLine } = require("../helpers");
 const { fillMiniCard } = require("./modal-ui");
 
 // Picks one card out of every card in the vault, used wherever a card has to
@@ -20,19 +20,19 @@ class CardPickerModal extends Modal {
     this.contentEl.addClass("ot-card-picker");
 
     const header = createElement("div", "ot-card-picker-header");
-    header.append(createElement("h2", "", "Add dependency"));
+    header.append(createElement("h2", "", t("modals.cardPicker.title")));
 
     const search = createElement("input", "ot-card-picker-search");
     search.type = "search";
-    search.placeholder = "Search cards…";
+    search.placeholder = t("modals.cardPicker.searchPlaceholder");
     search.spellcheck = false;
-    search.setAttribute("aria-label", "Search cards");
+    search.setAttribute("aria-label", t("modals.cardPicker.searchAria"));
     search.addEventListener("input", () => {
       this.query = search.value;
       this.renderOptions();
     });
 
-    this.subtitle = createElement("h3", "ot-card-picker-subtitle", "Cards");
+    this.subtitle = createElement("h3", "ot-card-picker-subtitle", t("modals.cardPicker.cards"));
     this.list = createElement("div", "ot-card-picker-list");
     this.contentEl.replaceChildren(header, search, this.subtitle, this.list);
     this.renderOptions();
@@ -52,10 +52,10 @@ class CardPickerModal extends Modal {
 
   renderOptions() {
     const cards = this.matchingCards();
-    this.subtitle.textContent = cards.length ? `Cards · ${cards.length}` : "Cards";
+    this.subtitle.textContent = cards.length ? t("modals.cardPicker.cardsCount", { count: cards.length }) : t("modals.cardPicker.cards");
     this.list.replaceChildren();
     if (!cards.length) {
-      const message = this.cards.length ? "No cards match this search" : "No other cards to depend on";
+      const message = this.cards.length ? t("modals.cardPicker.noMatches") : t("modals.cardPicker.noOtherCards");
       this.list.append(createElement("span", "ot-empty-text", message));
       return;
     }

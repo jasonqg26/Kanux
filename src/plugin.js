@@ -1,10 +1,21 @@
-const { Notice, Plugin, addIcon } = require("obsidian");
+const obsidian = require("obsidian");
+const { Notice, Plugin, addIcon } = obsidian;
 
 // Plugin entry point: Obsidian lifecycle, commands, the undo stack, and view
 // refresh. Everything else lives in the src/core/ modules mixed into the
-// prototype below (see docs/ARCHITECTURE.md).
-const { KANUX_ICON, KANUX_ICON_SVG, VIEW_TYPE } = require("./helpers");
+// prototype below (see kanux-docs/ARCHITECTURE.md).
+const {
+  KANUX_ICON,
+  KANUX_ICON_SVG,
+  VIEW_TYPE,
+  detectObsidianLocale,
+  normalizeLanguageSetting,
+  resolveLocale,
+  setLocale,
+  t,
+} = require("./helpers");
 const { BoardView } = require("./board-view");
+const { ArchivedCardsModal, BoardSwitchModal, QuickAddCardModal } = require("./modals");
 const { KanuxSettingTab } = require("./settings/settings-tab");
 const { appearanceMethods } = require("./core/appearance");
 const { boardIndexMethods } = require("./core/board-index");
@@ -31,6 +42,7 @@ class KanuxPlugin extends Plugin {
     // In-memory load only (reads data.json + normalizes) so this.data exists for
     // the board view. Heavy vault I/O is deferred to onLayoutReady below.
     await this.loadPluginData();
+    this.applyLanguageSetting();
 
     // Live "someone else is editing this card" locks, keyed by card id. Filled
     // from the SyncDeck presence roster; read by the board and the card modal.
@@ -59,7 +71,7 @@ class KanuxPlugin extends Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new BoardView(leaf, this));
     this.addSettingTab(new KanuxSettingTab(this.app, this));
     ["create", "modify", "rename", "delete"].forEach((eventName) => {
-      this.registerEvent(this.app.vault.on(eventName, (file) => this.queueCardFolderSync(file, eventName)));
+      this.registerEvent(this.app.vault.on(eventName, (file, oldPath) => this.queueCardFolderSync(file, eventName, oldPath)));
     });
 
     // Reconcile card notes AFTER the workspace + metadata cache are ready, and
@@ -68,7 +80,7 @@ class KanuxPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.reconcileVaultFiles().catch((error) => {
         console.error("Kanux: startup vault reconcile failed", error);
-        new Notice("Kanux loaded, but reconciling notes hit an error. Your boards are intact.");
+        new Notice(t("plugin.notice.reconcileError"));
       });
     });
 
@@ -78,38 +90,13 @@ class KanuxPlugin extends Plugin {
     // so it never disrupts the user. The manual "Sync" button still works too.
     this.registerInterval(window.setInterval(() => {
       if (this.reconciling || this.editingCardId) return;
-      const before = JSON.stringify(this.data.boards);
       Promise.resolve(this.syncCardsFromFolder())
-        .then(() => { if (JSON.stringify(this.data.boards) !== before) this.refreshViews(); })
+        .then((changed) => { if (changed) this.refreshViews(); })
         .catch(() => {});
     }, 30000));
 
-    this.addRibbonIcon(KANUX_ICON, "Open Kanux", () => this.activateView());
-    this.addCommand({
-      id: "open-board",
-      name: "Open board",
-      callback: () => this.activateView(),
-    });
-    this.addCommand({
-      id: "add-card-to-first-list",
-      name: "Add card to first list",
-      callback: async () => {
-        const board = this.getBoard();
-        const firstList = board && board.lists[0];
-        if (firstList) {
-          await this.addCard(firstList.id);
-        } else if (!board) {
-          new Notice("Create a board first.");
-        } else {
-          new Notice("Add a list first.");
-        }
-      },
-    });
-    this.addCommand({
-      id: "undo-last-change",
-      name: "Undo last change",
-      callback: () => this.undoLast(),
-    });
+    this.ribbonIconEl = this.addRibbonIcon(KANUX_ICON, t("plugin.ribbon.open"), () => this.activateView());
+    this.registerCommands();
     // Cmd/Ctrl+Z undoes the last board/table edit — but only while a Kanux
     // board is the active view and the focus isn't in a text field (so it never
     // steals undo from note editing or an input).
@@ -125,6 +112,164 @@ class KanuxPlugin extends Plugin {
     });
   }
 
+  resolveActiveLanguage() {
+    const obsidianGetLanguage = obsidian && typeof obsidian.getLanguage === "function"
+      ? obsidian.getLanguage
+      : null;
+    return resolveLocale(this.data && this.data.language, detectObsidianLocale(obsidianGetLanguage));
+  }
+
+  applyLanguageSetting() {
+    return setLocale(this.resolveActiveLanguage());
+  }
+
+  registerCommands() {
+    const commands = [
+      {
+        id: "open-board",
+        name: t("plugin.cmd.openBoard"),
+        callback: () => this.activateView(),
+      },
+      {
+        id: "add-card-to-first-list",
+        name: t("plugin.cmd.addCardFirstList"),
+        callback: async () => {
+          const board = this.getBoard();
+          const firstList = board && board.lists[0];
+          if (firstList) {
+            await this.addCard(firstList.id);
+          } else if (!board) {
+            new Notice(t("plugin.notice.createBoardFirst"));
+          } else {
+            new Notice(t("plugin.notice.addListFirst"));
+          }
+        },
+      },
+      {
+        id: "undo-last-change",
+        name: t("plugin.cmd.undoLastChange"),
+        callback: () => this.undoLast(),
+      },
+      {
+        id: "switch-board",
+        name: t("plugin.cmd.switchBoard"),
+        callback: () => {
+          if (!this.data.boards.length) {
+            new Notice(t("plugin.notice.createBoardFirst"));
+            return;
+          }
+          new BoardSwitchModal(this.app, this).open();
+        },
+      },
+      {
+        id: "toggle-view-mode",
+        name: t("plugin.cmd.toggleViewMode"),
+        callback: async () => {
+          const board = this.getBoard();
+          if (!board) {
+            new Notice(t("plugin.notice.createBoardFirst"));
+            return;
+          }
+          this.data.viewModes = this.data.viewModes || {};
+          const nextMode = this.data.viewModes[board.id] === "table" ? "board" : "table";
+          this.data.viewModes[board.id] = nextMode;
+          await this.saveData(this.data);
+          await this.activateView();
+          this.refreshViews();
+        },
+      },
+      {
+        id: "quick-add-card",
+        name: t("plugin.cmd.quickAddCard"),
+        callback: () => {
+          if (!this.data.boards.some((b) => b.lists && b.lists.length)) {
+            new Notice(t("plugin.notice.createBoardWithListFirst"));
+            return;
+          }
+          new QuickAddCardModal(this.app, this).open();
+        },
+      },
+      {
+        id: "create-card-from-current-note",
+        name: t("plugin.cmd.createCardFromNote"),
+        callback: () => {
+          const activeFile = this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
+            ? this.app.workspace.getActiveFile()
+            : null;
+          if (!activeFile || activeFile.extension !== "md") {
+            new Notice(t("plugin.notice.openMarkdownNoteFirst"));
+            return;
+          }
+          if (!this.data.boards.some((b) => b.lists && b.lists.length)) {
+            new Notice(t("plugin.notice.createBoardWithListFirst"));
+            return;
+          }
+          new QuickAddCardModal(this.app, this, activeFile).open();
+        },
+      },
+      {
+        id: "open-archived-cards",
+        name: t("plugin.cmd.openArchivedCards"),
+        callback: () => {
+          const board = this.getBoard();
+          if (!board) {
+            new Notice(t("plugin.notice.createBoardFirst"));
+            return;
+          }
+          new ArchivedCardsModal(this.app, this, board.id).open();
+        },
+      },
+      {
+        id: "import-board",
+        name: t("plugin.cmd.importBoard"),
+        callback: () => this.importBoardPrompt(),
+      },
+      {
+        id: "save-board-list-template",
+        name: t("plugin.cmd.saveBoardListTemplate"),
+        callback: () => {
+          const board = this.getBoard();
+          if (!board) {
+            new Notice(t("plugin.notice.createBoardFirst"));
+            return;
+          }
+          this.saveBoardListsAsTemplatePrompt(board.id);
+        },
+      },
+    ];
+
+    commands.forEach((command) => {
+      if (typeof this.removeCommand === "function") this.removeCommand(command.id);
+      this.addCommand(command);
+    });
+  }
+
+  refreshLocalizedChrome() {
+    if (this.ribbonIconEl) {
+      const label = t("plugin.ribbon.open");
+      if (typeof this.ribbonIconEl.setAttribute === "function") {
+        this.ribbonIconEl.setAttribute("aria-label", label);
+      }
+      if ("title" in this.ribbonIconEl) {
+        this.ribbonIconEl.title = label;
+      }
+    }
+    if (typeof this.addCommand === "function") {
+      this.registerCommands();
+    }
+  }
+
+  async setLanguage(mode) {
+    const next = normalizeLanguageSetting(mode);
+    this.data = this.data || {};
+    this.data.language = next;
+    await this.saveData(this.data);
+    this.applyLanguageSetting();
+    this.refreshLocalizedChrome();
+    this.refreshViews();
+    return true;
+  }
+
   async onunload() {
     if (this.explorerColorStyleEl) this.explorerColorStyleEl.remove();
   }
@@ -138,14 +283,14 @@ class KanuxPlugin extends Plugin {
   async undoLast() {
     if (this.applyingUndo) return; // ignore a second Cmd+Z while one undo is in flight
     const inverse = this.undoStack.pop();
-    if (!inverse) { new Notice("Nothing to undo"); return; }
+    if (!inverse) { new Notice(t("plugin.notice.nothingToUndo")); return; }
     this.applyingUndo = true;
     try {
       await inverse();
-      new Notice("Undone");
+      new Notice(t("plugin.notice.undone"));
     } catch (error) {
       console.error("Kanux undo failed", error);
-      new Notice("Couldn't undo that change.");
+      new Notice(t("plugin.notice.undoFailed"));
     } finally {
       this.applyingUndo = false;
     }

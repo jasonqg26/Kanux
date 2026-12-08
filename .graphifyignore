@@ -1,0 +1,7 @@
+main.js
+graphify-out/
+node_modules/
+kanux-assets/
+assets/
+.git/
+.idea/

@@ -2,7 +2,7 @@ const { Notice } = require("obsidian");
 
 // Card drag & drop: placeholder preview, edge auto-scroll, reflow animation,
 // and the final drop commit back to the plugin.
-const { createElement } = require("../helpers");
+const { createElement, t } = require("../helpers");
 
 const CARD_REFLOW_DURATION_MS = 170;
 const CARD_SCROLL_EDGE_PX = 56;
@@ -180,7 +180,7 @@ const cardDragMethods = {
     } catch (error) {
       this.cardDropRefreshBlockedUntil = 0;
       console.error("Kanux: card move failed", error);
-      new Notice("Could not move the card.");
+      new Notice(t("board.card.notice.moveFailed"));
       this.render();
     }
   },

@@ -1,4 +1,5 @@
 const { Notice } = require("obsidian");
+const { t } = require("../helpers");
 
 // Sync Deck integration: plugin bridge, board presence, card edit locks,
 // vault members, and the free-plan board gate.
@@ -32,13 +33,13 @@ const syncDeckMethods = {
   async openSyncDeck() {
     const syncDeck = this.getSyncDeckPlugin();
     if (!syncDeck || typeof syncDeck.activateView !== "function") {
-      new Notice("Install the Sync Deck plugin to sync your boards and vaults across devices.");
+      new Notice(t("core.syncDeck.installPrompt"));
       return;
     }
     try {
       await syncDeck.activateView();
     } catch (error) {
-      new Notice("Could not open Sync Deck.");
+      new Notice(t("core.syncDeck.openFailed"));
     }
   },
 
@@ -79,7 +80,7 @@ const syncDeckMethods = {
     const gate = this.boardGate();
     if (!gate.limited || this.data.boards.length < gate.limit) return false;
     if (notify) {
-      new Notice(`While syncing, the free plan covers ${gate.limit} board${gate.limit === 1 ? "" : "s"}. Upgrade Sync Deck to Pro to sync more.`);
+      new Notice(t(gate.limit === 1 ? "core.syncDeck.boardLimitOne" : "core.syncDeck.boardLimitMany", { limit: gate.limit }));
     }
     return true;
   },

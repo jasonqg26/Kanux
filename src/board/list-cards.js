@@ -10,12 +10,14 @@ const {
   cardLabelsElement,
   checklistItems,
   checklistStats,
+  cleanWipLimit,
   createElement,
   dateRangeLabel,
   firstPlaceholderIndex,
   hasDragType,
   iconButton,
   renderIcon,
+  t,
   textButton,
   textLine,
 } = require("../helpers");
@@ -25,6 +27,7 @@ const {
   CardTemplateLibraryModal,
   CardTemplateModal,
   ListColorModal,
+  MoveCardToBoardModal,
   TextPromptModal,
   buildMemberAvatarElement,
   confirmAction,
@@ -35,20 +38,53 @@ const listCardMethods = {
    * Renders one column and wires list-level drag/drop targets.
    */
   renderList(list) {
+    const board = this.plugin.getBoard();
+    const state = board ? this.getTableState(board) : null;
+    const filterCount = state ? this.activeFilterCount({ ...state, listId: "all" }) : 0;
+    const queryTerms = state ? this.normalizeTableSearch(state.query).split(/\s+/).filter(Boolean) : [];
+    const activeCount = list.cardIds.filter((cardId) => {
+      const card = this.plugin.data.cards[cardId];
+      return card && !card.archived;
+    }).length;
+    const visibleCards = list.cardIds
+      .map((cardId) => this.plugin.data.cards[cardId])
+      .filter((card) => {
+        if (!card) return false;
+        if (!state) return !card.archived;
+        return this.tableRowMatches({ card, list }, { ...state, listId: "all" }, queryTerms);
+      });
+    const wipLimit = cleanWipLimit(list.wipLimit);
+    const isWipExceeded = wipLimit > 0 && activeCount > wipLimit;
+
     const column = createElement("section", "ot-list");
     column.dataset.listId = list.id;
+    if (list.collapsed) column.classList.add("is-collapsed");
+    if (isWipExceeded) column.classList.add("is-wip-exceeded");
     if (list.color) column.style.setProperty("--ot-list-color", list.color);
-    const clearDropState = () => column.classList.remove("is-list-drop-before", "is-list-drop-after");
-    const header = this.buildListHeader(list, column, clearDropState);
+    const clearDropState = () => column.classList.remove("is-list-drop-before", "is-list-drop-after", "is-collapsed-card-drop");
+    const header = this.buildListHeader(list, column, clearDropState, {
+      activeCount,
+      visibleCount: visibleCards.length,
+      wipLimit,
+      filterCount,
+    });
     this.bindListDropTarget(column, list, clearDropState);
-    const cards = this.buildListCards(list);
-    const footer = this.buildListFooter(list);
-    column.append(header, cards);
-    if (footer) column.append(footer);
+    column.append(header);
+    if (!list.collapsed) {
+      const cards = this.buildListCards(list, visibleCards);
+      const footer = this.buildListFooter(list);
+      column.append(cards);
+      if (footer) column.append(footer);
+    }
     return column;
   },
 
-  buildListHeader(list, column, clearDropState) {
+  formatListCountText({ activeCount, visibleCount, wipLimit, filterCount }) {
+    const base = filterCount > 0 ? `${visibleCount}/${activeCount}` : String(activeCount);
+    return wipLimit > 0 ? `${base} / ${wipLimit}` : base;
+  },
+
+  buildListHeader(list, column, clearDropState, counts = { activeCount: list.cardIds.length, visibleCount: list.cardIds.length, wipLimit: 0, filterCount: 0 }) {
     const header = createElement("div", "ot-list-header");
     header.draggable = true;
     header.classList.add("ot-list-drag-source");
@@ -70,37 +106,65 @@ const listCardMethods = {
 
     const colorDot = createElement("span", "ot-list-color-dot");
     if (list.color) colorDot.style.backgroundColor = list.color;
-    header.append(dragHandle, colorDot, createElement("h3", "", list.title));
-    header.append(createElement("span", "ot-list-count", String(list.cardIds.length)));
-    header.append(iconButton("ellipsis", "List menu", (event) => this.showListMenu(event, list)));
+    const countBadge = createElement("span", "ot-list-count", this.formatListCountText(counts));
+    if (counts.wipLimit > 0) countBadge.title = t("board.list.wipLimit", { limit: counts.wipLimit });
+    const collapseButton = iconButton(
+      list.collapsed ? "chevron-right" : "chevron-left",
+      list.collapsed ? t("board.list.expand") : t("board.list.collapse"),
+      (event) => {
+        event.stopPropagation();
+        this.plugin.toggleListCollapsed(list.id);
+      }
+    );
+    collapseButton.classList.add("ot-list-collapse-toggle");
+    header.append(dragHandle, colorDot, createElement("h3", "", list.title), countBadge);
+    if (!list.collapsed) header.append(iconButton("ellipsis", t("board.list.menu"), (event) => this.showListMenu(event, list)));
+    header.append(collapseButton);
     return header;
   },
 
   bindListDropTarget(column, list, clearDropState) {
     column.addEventListener("dragover", (event) => {
-      if (!hasDragType(event, LIST_DRAG_TYPE)) return;
-      event.preventDefault();
-      const rect = column.getBoundingClientRect();
-      const after = event.clientX > rect.left + rect.width / 2;
-      column.classList.toggle("is-list-drop-before", !after);
-      column.classList.toggle("is-list-drop-after", after);
+      if (hasDragType(event, LIST_DRAG_TYPE)) {
+        event.preventDefault();
+        const rect = column.getBoundingClientRect();
+        const after = event.clientX > rect.left + rect.width / 2;
+        column.classList.toggle("is-list-drop-before", !after);
+        column.classList.toggle("is-list-drop-after", after);
+        return;
+      }
+      if (list.collapsed && this.cardDragState) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        column.classList.add("is-collapsed-card-drop");
+      }
     });
     column.addEventListener("dragleave", (event) => {
       if (!column.contains(event.relatedTarget)) clearDropState();
     });
     column.addEventListener("drop", async (event) => {
-      if (!hasDragType(event, LIST_DRAG_TYPE)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const rect = column.getBoundingClientRect();
-      const after = event.clientX > rect.left + rect.width / 2;
-      const draggedListId = event.dataTransfer.getData(LIST_DRAG_TYPE);
-      clearDropState();
-      await this.plugin.moveList(draggedListId, list.id, after);
+      if (hasDragType(event, LIST_DRAG_TYPE)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = column.getBoundingClientRect();
+        const after = event.clientX > rect.left + rect.width / 2;
+        const draggedListId = event.dataTransfer.getData(LIST_DRAG_TYPE);
+        clearDropState();
+        await this.plugin.moveList(draggedListId, list.id, after);
+        return;
+      }
+      if (list.collapsed && this.cardDragState) {
+        event.preventDefault();
+        event.stopPropagation();
+        const draggedCardId = this.cardDragState.cardId;
+        clearDropState();
+        this.finishCardDrag(false);
+        await this.plugin.moveCard(draggedCardId, list.id);
+      }
     });
   },
 
-  buildListCards(list) {
+  buildListCards(list, visibleCards = null) {
     const cards = createElement("div", "ot-cards");
     cards.addEventListener("dragover", (event) => {
       if (!this.cardDragState) return;
@@ -119,17 +183,15 @@ const listCardMethods = {
       cards.append(this.renderCardComposer(list));
     }
 
-    list.cardIds.forEach((cardId) => {
-      const card = this.plugin.data.cards[cardId];
-      if (card) cards.append(this.renderCard(card));
-    });
+    const items = visibleCards || list.cardIds.map((cardId) => this.plugin.data.cards[cardId]).filter(Boolean);
+    items.forEach((card) => cards.append(this.renderCard(card)));
     return cards;
   },
 
   buildListFooter(list) {
     if (this.addingCardListId === list.id) return null;
     const footer = createElement("div", "ot-list-footer");
-    footer.append(textButton("plus", "Add card", () => this.showCardComposer(list.id)));
+    footer.append(textButton("plus", t("board.toolbar.addCard"), () => this.showCardComposer(list.id)));
     return footer;
   },
 
@@ -147,12 +209,12 @@ const listCardMethods = {
     const form = createElement("form", "ot-card-composer");
     const input = createElement("input", "ot-inline-card-input");
     input.type = "text";
-    input.placeholder = "Card title";
+    input.placeholder = t("board.composer.titlePlaceholder");
 
     const actions = createElement("div", "ot-card-composer-actions");
-    const add = createElement("button", "mod-cta", "Add");
+    const add = createElement("button", "mod-cta", t("board.composer.add"));
     addButtonIcon(add, "plus");
-    const cancel = iconButton("x", "Cancel", () => this.hideCardComposer());
+    const cancel = iconButton("x", t("board.composer.cancel"), () => this.hideCardComposer());
     add.type = "submit";
     actions.append(add, cancel);
 
@@ -204,6 +266,7 @@ const listCardMethods = {
     element.dataset.cardId = card.id;
     if (lockedByOther) element.classList.add("is-locked");
     if (card.completed) element.classList.add("is-completed");
+    if (card.archived) element.classList.add("is-archived");
     if (card.completed && this.plugin.completedAnimationCardId === card.id) {
       element.classList.add("is-just-completed");
       this.plugin.completedAnimationCardId = null;
@@ -246,7 +309,7 @@ const listCardMethods = {
   },
 
   buildCardCompleteButton(card, lockHolder) {
-    const completeButton = iconButton(card.completed ? "check" : "circle", card.completed ? "Mark as incomplete" : "Mark as complete", async (event) => {
+    const completeButton = iconButton(card.completed ? "check" : "circle", card.completed ? t("board.card.markIncomplete") : t("board.card.markComplete"), async (event) => {
       event.stopPropagation();
       if (lockHolder) return this.notifyCardLocked(lockHolder);
       await this.plugin.toggleCardCompleted(card.id);
@@ -259,7 +322,7 @@ const listCardMethods = {
   },
 
   buildCardActions(card, lockHolder) {
-    const editButton = iconButton("pencil", "Edit card", (event) => {
+    const editButton = iconButton("pencil", t("board.card.edit"), (event) => {
       event.stopPropagation();
       if (lockHolder) return this.notifyCardLocked(lockHolder);
       this.editingCardId = card.id;
@@ -284,6 +347,8 @@ const listCardMethods = {
 
   renderCardAssignees(card) {
     const wrap = createElement("div", "ot-card-assignees");
+    const teamMode = !this.plugin || typeof this.plugin.isTeamModeEnabled !== "function" || this.plugin.isTeamModeEnabled();
+    if (!teamMode) return wrap;
     const assignees = (card.assignees || []).filter((a) => a && (a.email || a.name));
     const max = 3;
     assignees.slice(0, max).forEach((assignee) => wrap.append(this.buildAvatar(assignee)));
@@ -299,18 +364,18 @@ const listCardMethods = {
   },
 
   buildLockBadge(holder) {
-    const holderName = (holder && holder.name) || "Someone";
+    const holderName = (holder && holder.name) || t("board.card.someone");
     const badge = createElement("span", "ot-card-lock");
     badge.style.setProperty("--ot-lock-color", (holder && holder.color) || "#f59e0b");
     const icon = createElement("span", "ot-card-lock-icon");
     renderIcon(icon, "lock");
     badge.append(icon, createElement("span", "", holderName));
-    badge.title = `${holderName} is editing this card`;
+    badge.title = t("board.card.editingNotice", { name: holderName });
     return badge;
   },
 
   notifyCardLocked(holder) {
-    new Notice(`${(holder && holder.name) || "Someone"} is editing this card`);
+    new Notice(t("board.card.editingNotice", { name: (holder && holder.name) || t("board.card.someone") }));
   },
 
   /**
@@ -322,7 +387,7 @@ const listCardMethods = {
     let finished = false;
     input.type = "text";
     input.value = card.title;
-    input.placeholder = "Card title";
+    input.placeholder = t("board.composer.titlePlaceholder");
 
     const finish = async (save) => {
       if (finished) return;
@@ -406,8 +471,10 @@ const listCardMethods = {
     const badge = createElement("span", "ot-card-meta-item ot-card-dependency-badge");
     badge.classList.toggle("is-blocked", blocked);
     badge.title = blocked
-      ? `Blocked by ${gate.pending.length} unfinished ${gate.pending.length === 1 ? "dependency" : "dependencies"}`
-      : "Dependencies";
+      ? (gate.pending.length === 1
+        ? t("board.card.blockedByOne")
+        : t("board.card.blockedByMany", { count: gate.pending.length }))
+      : t("board.card.dependencies");
     const icon = createElement("span", "ot-card-dependency-icon");
     try {
       setIcon(icon, blocked ? "lock" : "link");
@@ -423,22 +490,46 @@ const listCardMethods = {
     const menu = new Menu();
     menu.addItem((item) => {
       item
-        .setTitle("Edit dates")
+        .setTitle(t("board.card.menu.editDates"))
         .setIcon("calendar-days")
         .onClick(() => new CardDatesModal(this.app, this.plugin, card.id).open());
     });
     menu.addItem((item) => {
       item
-        .setTitle("Save as template")
+        .setTitle(t("board.card.menu.moveToBoard"))
+        .setIcon("folder-input")
+        .onClick(() => new MoveCardToBoardModal(this.app, this.plugin, card.id).open());
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.card.menu.duplicate"))
+        .setIcon("copy")
+        .onClick(async () => {
+          const id = await this.plugin.duplicateCard(card.id);
+          if (id) new Notice(t("board.card.notice.duplicated"));
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(card.archived ? t("board.card.menu.unarchive") : t("board.card.menu.archive"))
+        .setIcon(card.archived ? "archive-restore" : "archive")
+        .onClick(async () => {
+          const archived = await this.plugin.toggleCardArchived(card.id);
+          new Notice(archived ? t("board.card.notice.archived") : t("board.card.notice.restored"));
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.card.menu.saveTemplate"))
         .setIcon("copy-plus")
         .onClick(() => this.saveCardAsTemplate(card));
     });
     menu.addItem((item) => {
       item
-        .setTitle("Delete card")
+        .setTitle(t("board.card.menu.delete"))
         .setIcon("trash")
         .onClick(async () => {
-          const confirmed = await confirmAction(this.app, "Delete card", "Delete this card and its linked Markdown note?");
+          const confirmed = await confirmAction(this.app, t("board.card.confirmDeleteTitle"), t("board.card.confirmDeleteMessage"));
           if (!confirmed) return;
           await this.plugin.deleteCard(card.id);
         });
@@ -448,13 +539,13 @@ const listCardMethods = {
 
   saveCardAsTemplate(card) {
     const board = this.plugin.findBoardForCard(card);
-    new TextPromptModal(this.app, "Save as template", "Template name", card.title, async (name) => {
+    new TextPromptModal(this.app, t("board.card.saveTemplatePromptTitle"), t("board.card.saveTemplatePromptPlaceholder"), card.title, async (name) => {
       try {
         await this.plugin.saveCardTemplate(board, this.plugin.cardAsTemplate(card, name));
-        new Notice(`Template "${name}" saved.`);
+        new Notice(t("board.card.notice.templateSaved", { name }));
       } catch (error) {
         console.error(error);
-        new Notice("Could not save the template.");
+        new Notice(t("board.card.notice.templateSaveFailed"));
       }
     }).open();
   },
@@ -467,7 +558,7 @@ const listCardMethods = {
     const board = this.plugin.getBoard();
     const templates = await this.plugin.listCardTemplates(board);
     const menu = new Menu();
-    if (!templates.length) menu.addItem((item) => item.setTitle("No templates yet").setDisabled(true));
+    if (!templates.length) menu.addItem((item) => item.setTitle(t("board.addMenu.noTemplates")).setDisabled(true));
     templates.forEach((template) => {
       menu.addItem((item) => item
         .setTitle(template.title)
@@ -479,11 +570,11 @@ const listCardMethods = {
     // rather than a line telling it what it cannot do.
     menu.addSeparator();
     menu.addItem((item) => item
-      .setTitle("New template")
+      .setTitle(t("board.addMenu.newTemplate"))
       .setIcon("copy-plus")
       .onClick(() => new CardTemplateModal(this.app, this.plugin, board).open()));
     menu.addItem((item) => item
-      .setTitle("Manage templates")
+      .setTitle(t("board.addMenu.manageTemplates"))
       .setIcon("settings")
       .onClick(() => new CardTemplateLibraryModal(this.app, this.plugin, board).open()));
     menu.showAtPosition(anchor);
@@ -502,7 +593,7 @@ const listCardMethods = {
       new CardModal(this.app, this.plugin, cardId, gap >= 0 ? { focusDetailsAt: gap } : {}).open();
     } catch (error) {
       console.error(error);
-      new Notice(`Could not create a card from "${template.title}". Its note may have been moved or deleted.`);
+      new Notice(t("board.card.notice.createFromTemplateFailed", { title: template.title }));
     }
   },
 
@@ -513,19 +604,53 @@ const listCardMethods = {
     const anchor = { x: event.clientX, y: event.clientY };
     menu.addItem((item) => {
       item
-        .setTitle("New card from template")
+        .setTitle(t("board.list.newFromTemplate"))
         .setIcon("copy")
         .onClick(() => this.showTemplateMenu(anchor, list).catch(console.error));
     });
     menu.addItem((item) => {
       item
-        .setTitle("Rename list")
+        .setTitle(t("board.list.rename"))
         .setIcon("pencil")
         .onClick(() => this.plugin.renameList(list.id));
     });
     menu.addItem((item) => {
       item
-        .setTitle("Change list color")
+        .setTitle(list.collapsed ? t("board.list.expand") : t("board.list.collapse"))
+        .setIcon(list.collapsed ? "chevrons-left-right" : "chevrons-right-left")
+        .onClick(() => this.plugin.toggleListCollapsed(list.id));
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.list.setWipLimit"))
+        .setIcon("gauge")
+        .onClick(() => {
+          new TextPromptModal(
+            this.app,
+            t("board.list.setWipLimit"),
+            t("board.list.wipPlaceholder"),
+            list.wipLimit ? String(list.wipLimit) : "",
+            async (value) => {
+              await this.plugin.setListWipLimit(list.id, value);
+            }
+          ).open();
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.list.archiveCompleted"))
+        .setIcon("archive")
+        .onClick(async () => {
+          const count = await this.plugin.archiveCompletedInList(list.id);
+          const msg = !count
+            ? t("board.list.noCompletedToArchive")
+            : (count === 1 ? t("board.list.archivedOne") : t("board.list.archivedMany", { count }));
+          new Notice(msg);
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.list.changeColor"))
         .setIcon("palette")
         .onClick(() => {
           new ListColorModal(this.app, list.title, list.color, (color) => this.plugin.setListColor(list.id, color)).open();
@@ -533,7 +658,7 @@ const listCardMethods = {
     });
     menu.addItem((item) => {
       item
-        .setTitle("Delete list")
+        .setTitle(t("board.list.delete"))
         .setIcon("trash")
         .onClick(() => this.plugin.deleteList(list.id));
     });

@@ -6,8 +6,10 @@ const {
   createElement,
   dateFromISO,
   fieldDateLabel,
+  getLocale,
   iconButton,
   isoFromDate,
+  t,
 } = require("../helpers");
 
 // Start/due date picker for a card.
@@ -42,7 +44,7 @@ class CardDatesModal extends Modal {
     this.contentEl.replaceChildren();
     this.modalEl.addClass("ot-date-modal-shell");
     this.contentEl.addClass("ot-date-modal");
-    this.contentEl.append(createElement("h2", "", "Dates"));
+    this.contentEl.append(createElement("h2", "", t("modals.dates.title")));
 
     this.contentEl.append(this.renderCalendar(), this.renderDateFields(), this.renderActions());
   }
@@ -51,23 +53,24 @@ class CardDatesModal extends Modal {
     const calendar = createElement("div", "ot-date-calendar");
     const nav = createElement("div", "ot-date-calendar-nav");
     const title = createElement("div", "ot-date-month-title");
-    title.textContent = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(this.visibleMonth);
+    const locale = getLocale();
+    title.textContent = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(this.visibleMonth);
 
     nav.append(
-      iconButton("chevrons-left", "Previous year", () => {
+      iconButton("chevrons-left", t("modals.dates.prevYear"), () => {
         this.visibleMonth = addMonths(this.visibleMonth, -12);
         this.render();
       }),
-      iconButton("chevron-left", "Previous month", () => {
+      iconButton("chevron-left", t("modals.dates.prevMonth"), () => {
         this.visibleMonth = addMonths(this.visibleMonth, -1);
         this.render();
       }),
       title,
-      iconButton("chevron-right", "Next month", () => {
+      iconButton("chevron-right", t("modals.dates.nextMonth"), () => {
         this.visibleMonth = addMonths(this.visibleMonth, 1);
         this.render();
       }),
-      iconButton("chevrons-right", "Next year", () => {
+      iconButton("chevrons-right", t("modals.dates.nextYear"), () => {
         this.visibleMonth = addMonths(this.visibleMonth, 12);
         this.render();
       })
@@ -77,7 +80,7 @@ class CardDatesModal extends Modal {
     const monday = new Date(2024, 0, 1);
     for (let index = 0; index < 7; index += 1) {
       const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index);
-      weekdays.append(createElement("span", "", new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date).replace(/\.$/, "")));
+      weekdays.append(createElement("span", "", new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date).replace(/\.$/, "")));
     }
 
     const grid = createElement("div", "ot-date-grid");
@@ -104,8 +107,8 @@ class CardDatesModal extends Modal {
   renderDateFields() {
     const fields = createElement("div", "ot-date-fields");
     fields.append(
-      this.renderDateField("start", "Start date", this.startDate),
-      this.renderDateField("due", "Due date", this.dueDate)
+      this.renderDateField("start", t("modals.dates.startDate"), this.startDate),
+      this.renderDateField("due", t("modals.dates.dueDate"), this.dueDate)
     );
     return fields;
   }
@@ -139,9 +142,9 @@ class CardDatesModal extends Modal {
 
   renderActions() {
     const actions = createElement("div", "ot-modal-actions");
-    const clear = createElement("button", "", "Clear dates");
-    const cancel = createElement("button", "", "Cancel");
-    const save = createElement("button", "mod-cta ot-save-button", "Save");
+    const clear = createElement("button", "", t("modals.dates.clearDates"));
+    const cancel = createElement("button", "", t("modals.common.cancel"));
+    const save = createElement("button", "mod-cta ot-save-button", t("modals.common.save"));
     addButtonIcon(clear, "x");
     addButtonIcon(cancel, "x");
     addButtonIcon(save, "check");

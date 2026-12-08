@@ -10,6 +10,7 @@ const {
   DEPENDENCY_BLOCK_WARN,
   createElement,
   renderIcon,
+  t,
 } = require("../helpers");
 
 // Strongest first, matching the order the dependency lists are drawn in.
@@ -18,24 +19,24 @@ const {
 const DEPENDENCY_LEVELS = [
   {
     blocking: DEPENDENCY_BLOCK_TOTAL,
-    title: "Blocking",
+    get title() { return t("modals.dependencyLevel.block.title"); },
     icon: "lock",
     badge: true,
-    summary: "Stops the action until this card is completed.",
+    get summary() { return t("modals.dependencyLevel.block.summary"); },
   },
   {
     blocking: DEPENDENCY_BLOCK_WARN,
-    title: "Warning",
+    get title() { return t("modals.dependencyLevel.warn.title"); },
     icon: "alert-triangle",
     badge: true,
-    summary: "Asks for confirmation while this card is open.",
+    get summary() { return t("modals.dependencyLevel.warn.summary"); },
   },
   {
     blocking: DEPENDENCY_BLOCK_NONE,
-    title: "Linked",
+    get title() { return t("modals.dependencyLevel.none.title"); },
     icon: "link",
     badge: false,
-    summary: "Never blocks anything. The link is only a reference.",
+    get summary() { return t("modals.dependencyLevel.none.summary"); },
   },
 ];
 
@@ -55,7 +56,7 @@ function openDependencyLevelPicker(anchor, currentBlocking, onPick) {
   const picker = createElement("div", "ot-level-picker");
   const tiles = createElement("div", "ot-level-picker-tiles");
   tiles.setAttribute("role", "radiogroup");
-  tiles.setAttribute("aria-label", "Blocking level");
+  tiles.setAttribute("aria-label", t("modals.dependencyLevel.aria"));
   const hint = createElement("p", "ot-level-picker-hint", findLevel(currentBlocking).summary);
   picker.append(tiles, hint);
 

@@ -9,12 +9,15 @@ const {
   cleanColor,
   cleanDate,
   cleanLabelName,
+  cleanWipLimit,
   clone,
   labelKey,
   memberKey,
   normalizeChecklists,
   normalizeDependencies,
+  normalizeLanguageSetting,
   normalizeMember,
+  t,
   textLine,
   uid,
 } = require("../helpers");
@@ -34,11 +37,14 @@ const pluginDataMethods = {
       && savedBackground.type === "image"
       && savedBackground.imageFitVersion !== 3;
     this.data = Object.assign(clone(DEFAULT_DATA), saved || {});
+    this.data.language = normalizeLanguageSetting(this.data.language);
     this.data.boards = Array.isArray(this.data.boards) ? this.data.boards : [];
     this.data.cards = this.data.cards || {};
     this.data.labels = this.data.labels || [];
+    this.data.defaultBoardsFolder = this.normalizeBoardsFolder(this.data.defaultBoardsFolder);
     this.data.membersFilePath = normalizeMembersFilePath(this.data.membersFilePath || DEFAULT_MEMBERS_FILE_PATH);
     this.data.members = normalizeStoredMembers(this.data.members);
+    this.data.teamModeEnabled = this.data.teamModeEnabled !== false;
     this.data.syncDeckEnabled = this.data.syncDeckEnabled !== false;
     this.data.completionSound = this.data.completionSound !== false;
     this.data.labelDisplayMode = needsLabelDisplayMigration
@@ -50,11 +56,12 @@ const pluginDataMethods = {
     this.data.appearancePresets = Array.isArray(this.data.appearancePresets)
       ? this.data.appearancePresets.map((preset) => ({
         id: textLine(preset && preset.id) || uid("appearance-preset"),
-        name: textLine(preset && preset.name) || "Untitled preset",
+        name: textLine(preset && preset.name) || t("core.untitledPreset"),
         appearance: this.normalizeAppearance(preset && preset.appearance),
         createdAt: textLine(preset && preset.createdAt) || new Date().toISOString(),
       }))
       : [];
+    this.data.listTemplates = this.normalizeListTemplates(this.data.listTemplates);
     if (needsImageFitMigration) this.data.appearance.background.imageFit = "original";
     this.data.appearance = this.normalizeAppearance(this.data.appearance);
     this.data.labels = this.normalizeGlobalLabels(this.data.labels);
@@ -75,6 +82,7 @@ const pluginDataMethods = {
       card.boardId = card.boardId || this.boardIdForList(card.listId) || this.data.activeBoardId || "";
       card.labels = this.normalizeCardLabels(card.labels || []);
       card.completed = !!card.completed;
+      card.archived = !!card.archived;
       card.startDate = cleanDate(card.startDate);
       card.dueDate = cleanDate(card.dueDate);
       card.checklists = normalizeChecklists(card.checklists, card.checklist);
@@ -102,13 +110,15 @@ const pluginDataMethods = {
     }
     return {
       id: board && board.id ? board.id : uid("board"),
-      name: textLine(board && board.name) || "Untitled board",
+      name: textLine(board && board.name) || t("core.untitledBoard"),
       folderPath: textLine(board && board.folderPath),
       lists: Array.isArray(board && board.lists)
         ? board.lists.map((list) => ({
           id: list && list.id ? list.id : uid("list"),
-          title: textLine(list && list.title) || "Untitled list",
+          title: textLine(list && list.title) || t("core.untitledList"),
           color: cleanColor(list && list.color),
+          wipLimit: cleanWipLimit(list && list.wipLimit),
+          collapsed: !!(list && list.collapsed),
           cardIds: Array.isArray(list && list.cardIds) ? list.cardIds : [],
         }))
         : [],
@@ -127,6 +137,22 @@ const pluginDataMethods = {
       });
     });
     return changed;
+  },
+
+  normalizeListTemplates(templates) {
+    if (!Array.isArray(templates)) return [];
+    return templates
+      .filter((template) => template && Array.isArray(template.lists) && template.lists.length > 0)
+      .map((template) => ({
+        id: textLine(template.id) || uid("list-template"),
+        name: textLine(template.name) || t("core.untitledTemplate"),
+        lists: template.lists.map((list, index) => ({
+          title: textLine(list && list.title) || t("core.untitledList"),
+          color: cleanColor(list && list.color) || this.defaultListColor(index),
+          wipLimit: cleanWipLimit(list && list.wipLimit),
+        })),
+        createdAt: textLine(template.createdAt) || new Date().toISOString(),
+      }));
   },
 
   inferBoardFolder(board) {

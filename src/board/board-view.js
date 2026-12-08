@@ -7,9 +7,10 @@ const {
   VIEW_TYPE,
   createElement,
   iconButton,
+  t,
   textButton,
 } = require("../helpers");
-const { AboutModal, BoardAppearanceModal, CardTemplateLibraryModal, CardTemplateModal } = require("../modals");
+const { AboutModal, ArchivedCardsModal, BoardAppearanceModal, CardTemplateLibraryModal, CardTemplateModal } = require("../modals");
 const { boardAppearanceMethods } = require("./board-appearance");
 const { cardDragMethods } = require("./card-drag");
 const { listCardMethods } = require("./list-cards");
@@ -84,10 +85,35 @@ class BoardView extends ItemView {
       this.contentEl.append(toolbar, this.renderTable(board));
       return;
     }
+    const state = this.getTableState(board);
     const scroller = createElement("div", "ot-board-scroll");
-    board.lists.forEach((list) => scroller.append(this.renderList(list)));
-    this.contentEl.append(toolbar, scroller);
+    const renderColumns = () => {
+      scroller.replaceChildren(...board.lists.map((list) => this.renderList(list)));
+    };
+    renderColumns();
+    const children = [toolbar];
+    if (state.boardFiltersOpen || this.activeFilterCount(state) > 0) {
+      children.push(this.buildBoardFilterBar(board, () => {
+        renderColumns();
+        this.syncBoardFilterToolbarButton(board);
+      }));
+    }
+    children.push(scroller);
+    this.contentEl.append(...children);
     this.startPresence(board);
+  }
+
+  syncBoardFilterToolbarButton(board) {
+    const btn = this.boardFilterToolbarButton;
+    if (!btn || !board) return;
+    const state = this.getTableState(board);
+    const count = this.activeFilterCount(state);
+    btn.classList.toggle("is-active", !!(state.boardFiltersOpen || count > 0));
+    const badge = btn.querySelector(".ot-filter-count-badge");
+    if (badge) {
+      badge.textContent = count ? String(count) : "";
+      badge.hidden = !count;
+    }
   }
 
   // Creating a board belongs to the boards home, where you are choosing between
@@ -97,11 +123,26 @@ class BoardView extends ItemView {
     toolbar.append(this.buildBoardToolbarTitle(board, mode));
     const primaryActions = createElement("div", "ot-toolbar-primary");
     if (board.lists.length) {
-      primaryActions.append(textButton("plus", "Add card", (event) => {
+      primaryActions.append(textButton("plus", t("board.toolbar.addCard"), (event) => {
         this.showAddCardMenu(event.currentTarget, board).catch(console.error);
       }, "ot-toolbar-cta"));
     }
-    primaryActions.append(textButton("plus-square", "Add list", () => this.plugin.addList()));
+    primaryActions.append(textButton("plus-square", t("board.toolbar.addList"), () => this.plugin.addList()));
+    if (mode !== "table") {
+      const filterBtn = textButton("filter", t("board.toolbar.filters"), () => {
+        const state = this.getTableState(board);
+        state.boardFiltersOpen = !state.boardFiltersOpen;
+        this.render();
+      }, "ot-board-filter-toggle");
+      const badge = createElement("span", "ot-filter-count-badge");
+      badge.hidden = true;
+      filterBtn.append(badge);
+      this.boardFilterToolbarButton = filterBtn;
+      this.syncBoardFilterToolbarButton(board);
+      primaryActions.append(filterBtn);
+    } else {
+      this.boardFilterToolbarButton = null;
+    }
     toolbar.append(primaryActions, this.buildBoardToolbarActions(board));
     return toolbar;
   }
@@ -116,7 +157,7 @@ class BoardView extends ItemView {
       this.showCardComposer(board.lists[0].id);
       return;
     }
-    if (!this.focusTableComposer()) new Notice("Add a list before creating cards.");
+    if (!this.focusTableComposer()) new Notice(t("board.notice.addListBeforeCard"));
   }
 
   /**
@@ -129,7 +170,7 @@ class BoardView extends ItemView {
     const fallbackListId = board.lists[0].id;
     const menu = new Menu();
     menu.addItem((item) => item
-      .setTitle("Blank card")
+      .setTitle(t("board.addMenu.blankCard"))
       .setIcon("plus")
       .onClick(() => this.startBlankCard(board)));
 
@@ -146,11 +187,11 @@ class BoardView extends ItemView {
     // templates or not: with none, this menu is the only place to make one.
     menu.addSeparator();
     menu.addItem((item) => item
-      .setTitle("New template")
+      .setTitle(t("board.addMenu.newTemplate"))
       .setIcon("copy-plus")
       .onClick(() => new CardTemplateModal(this.app, this.plugin, board).open()));
     menu.addItem((item) => item
-      .setTitle("Manage templates")
+      .setTitle(t("board.addMenu.manageTemplates"))
       .setIcon("settings")
       .onClick(() => new CardTemplateLibraryModal(this.app, this.plugin, board).open()));
 
@@ -162,7 +203,7 @@ class BoardView extends ItemView {
 
   buildBoardToolbarTitle(board, mode) {
     const title = createElement("div", "ot-toolbar-title");
-    title.append(iconButton("layout-dashboard", "Boards", () => {
+    title.append(iconButton("layout-dashboard", t("board.toolbar.boards"), () => {
       this.showingBoardHome = true;
       this.render();
     }));
@@ -171,6 +212,9 @@ class BoardView extends ItemView {
     // needed and wrapped it onto a second line.
     if (this.plugin.data.boards.length > 1) title.append(this.renderBoardSelect(board));
     else title.append(createElement("h2", "", board.name));
+    const boardMenuBtn = iconButton("ellipsis", t("board.menu.label"), (event) => this.showBoardMenu(event, board));
+    boardMenuBtn.classList.add("ot-toolbar-board-menu");
+    title.append(boardMenuBtn);
     title.append(this.renderViewSwitch(board, mode));
     return title;
   }
@@ -178,11 +222,22 @@ class BoardView extends ItemView {
   buildBoardToolbarActions(board) {
     const actions = createElement("div", "ot-toolbar-actions");
     if (this.plugin.isSyncDeckEnabled() && !this.plugin.getSyncDeckPlugin()) {
-      actions.append(textButton("cloud", "Sync Boards", () => this.plugin.openSyncDeck(), "ot-cloud-cta"));
+      actions.append(textButton("cloud", t("board.toolbar.syncBoards"), () => this.plugin.openSyncDeck(), "ot-cloud-cta"));
     }
+    const archivedCount = typeof this.plugin.getArchivedCards === "function"
+      ? this.plugin.getArchivedCards(board.id).length
+      : 0;
+    const archivedBtn = textButton("archive", t("board.toolbar.archived"), () => {
+      new ArchivedCardsModal(this.app, this.plugin, board.id).open();
+    }, "ot-archived-toolbar-button");
+    const archivedBadge = createElement("span", "ot-filter-count-badge", archivedCount ? String(archivedCount) : "");
+    archivedBadge.hidden = !archivedCount;
+    archivedBtn.append(archivedBadge);
+
     actions.append(
-      textButton("palette", "Customize", () => new BoardAppearanceModal(this.app, this.plugin, board.id).open()),
-      textButton("info", "About", () => new AboutModal(this.app, this.plugin).open())
+      archivedBtn,
+      textButton("palette", t("board.toolbar.customize"), () => new BoardAppearanceModal(this.app, this.plugin, board.id).open()),
+      textButton("info", t("board.toolbar.about"), () => new AboutModal(this.app, this.plugin).open())
     );
     return actions;
   }
@@ -217,7 +272,7 @@ class BoardView extends ItemView {
       button.addEventListener("click", () => this.setViewMode(board, key));
       return button;
     };
-    wrap.append(tab("board", "columns", "Board"), tab("table", "table", "Table"));
+    wrap.append(tab("board", "columns", t("board.view.board")), tab("table", "table", t("board.view.table")));
     return wrap;
   }
 
@@ -225,12 +280,12 @@ class BoardView extends ItemView {
     // Same action as the About modal's "Sync notes": re-import every card from
     // its Markdown note so changes synced by SyncDeck show up on the boards.
     try {
-      new Notice("Re-importing Kanux notes...");
+      new Notice(t("board.notice.reimporting"));
       await this.plugin.syncCardsFromFolder();
       this.plugin.refreshViews();
-      new Notice("Kanux notes re-imported.");
+      new Notice(t("board.notice.reimported"));
     } catch (error) {
-      new Notice(`Re-import failed: ${error.message}`);
+      new Notice(t("board.notice.reimportFailed", { message: error.message }));
     }
   }
 
@@ -238,17 +293,20 @@ class BoardView extends ItemView {
     const welcome = createElement("section", "ot-welcome-panel");
     const welcomeCopy = createElement("div", "ot-welcome-copy");
     welcomeCopy.append(
-      createElement("h2", "", this.plugin.data.boards.length ? "Your boards" : "Create your first board"),
-      createElement("p", "", "Create focused kanban boards and keep every card as a Markdown note in your vault.")
+      createElement("h2", "", this.plugin.data.boards.length ? t("board.home.yourBoards") : t("board.home.firstBoard")),
+      createElement("p", "", t("board.home.subtitle"))
     );
     const welcomeActions = createElement("div", "ot-welcome-actions");
-    welcomeActions.append(textButton("plus", "Create board", () => this.plugin.createBoardPrompt()));
+    welcomeActions.append(
+      textButton("plus", t("board.home.createBoard"), () => this.plugin.createBoardPrompt()),
+      textButton("folder-open", t("board.home.importBoard"), () => this.plugin.importBoardPrompt()),
+    );
     if (this.plugin.isSyncDeckEnabled() && !this.plugin.getSyncDeckPlugin()) {
-      welcomeActions.append(textButton("cloud", "Sync your boards & vaults", () => this.plugin.openSyncDeck(), "ot-cloud-cta"));
+      welcomeActions.append(textButton("cloud", t("board.home.syncAction"), () => this.plugin.openSyncDeck(), "ot-cloud-cta"));
     }
     welcomeActions.append(
-      textButton("refresh-cw", "Re-import notes", () => this.syncNotes()),
-      textButton("info", "About", () => new AboutModal(this.app, this.plugin).open())
+      textButton("refresh-cw", t("board.home.reimportNotes"), () => this.syncNotes()),
+      textButton("info", t("board.toolbar.about"), () => new AboutModal(this.app, this.plugin).open())
     );
     welcome.append(welcomeCopy, welcomeActions);
 
@@ -256,8 +314,8 @@ class BoardView extends ItemView {
     if (!this.plugin.data.boards.length) {
       const empty = createElement("div", "ot-empty-board-home");
       empty.append(
-        createElement("h3", "", "No boards yet"),
-        createElement("p", "", "Start with a project, sprint, content plan, or anything else you want to track.")
+        createElement("h3", "", t("board.home.emptyTitle")),
+        createElement("p", "", t("board.home.emptySubtitle"))
       );
       boards.append(empty);
     } else {
@@ -287,13 +345,18 @@ class BoardView extends ItemView {
     tile.type = "button";
     const cardCount = board.lists.reduce((total, list) => total + list.cardIds.length, 0);
     tile.append(createElement("span", "ot-board-tile-title", board.name));
-    tile.append(createElement("span", "ot-board-tile-meta", `${board.lists.length} lists / ${cardCount} cards`));
+    tile.append(createElement("span", "ot-board-tile-meta", t("board.home.tileMeta", {
+      lists: board.lists.length,
+      listsLabel: board.lists.length === 1 ? t("board.home.listOne") : t("board.home.listMany"),
+      cards: cardCount,
+      cardsLabel: cardCount === 1 ? t("board.home.cardOne") : t("board.home.cardMany"),
+    })));
     tile.addEventListener("click", async () => {
       this.showingBoardHome = false;
       await this.plugin.setActiveBoard(board.id);
     });
 
-    const menuButton = iconButton("ellipsis", "Board menu", (event) => this.showBoardMenu(event, board));
+    const menuButton = iconButton("ellipsis", t("board.menu.label"), (event) => this.showBoardMenu(event, board));
     menuButton.classList.add("ot-board-tile-menu");
     tile.append(menuButton);
     return tile;
@@ -304,16 +367,32 @@ class BoardView extends ItemView {
     const menu = new Menu();
     menu.addItem((item) => {
       item
-        .setTitle("Rename board")
+        .setTitle(t("board.menu.rename"))
         .setIcon("pencil")
         .onClick(() => this.plugin.renameBoard(board.id));
     });
     menu.addItem((item) => {
       item
-        .setTitle("Delete board")
+        .setTitle(t("board.menu.saveListTemplate"))
+        .setIcon("copy-plus")
+        .onClick(() => this.plugin.saveBoardListsAsTemplatePrompt(board.id));
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t("board.menu.delete"))
         .setIcon("trash")
         .onClick(() => this.plugin.deleteBoard(board.id));
     });
+    if (
+      event.clientX === 0
+      && event.clientY === 0
+      && event.currentTarget
+      && typeof event.currentTarget.getBoundingClientRect === "function"
+    ) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+      return;
+    }
     menu.showAtMouseEvent(event);
   }
 }

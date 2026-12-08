@@ -2,9 +2,11 @@
 // events, pruning boards/cards whose files vanished, de-duplicating synced
 // card files, and the one-time media layout migration.
 const {
+  BOARD_INDEX_MARKER,
   cleanColor,
   cleanDate,
   cleanCardCode,
+  cleanWipLimit,
   decodeListMeta,
   normalizeChecklists,
   normalizeDependencies,
@@ -41,8 +43,9 @@ const vaultSyncMethods = {
         : (this.data.boards[0] && this.data.boards[0].id) || "";
       // Collapse any same-id duplicate card files (e.g. a sync split a move into
       // create+delete) BEFORE renaming, so a duplicate can't cause a name bump.
+      const relocated = await this.relocateMissingCardFiles();
       const deduped = await this.dedupeCardFilesById();
-      const renamed = await this.normalizeCardFilePaths();
+      const renamed = await this.normalizeCardFilePaths({ migrateLegacyRoot: !this.data.layoutMigrated });
       await this.syncCardsFromFolder();
       // One-time media tidy-up: move loose images/videos into <board>/attachments
       // and fix their card links. Runs after the folder sync (so details are
@@ -58,7 +61,7 @@ const vaultSyncMethods = {
       await this.writeBoardIndexFiles({ bulk: true });
       await this.syncGraphColorGroups();
       this.updateExplorerColors();
-      if (restored || syncedMembers || prunedVanished || renamed || deduped || migratedLayout || this.loadNeedsSave || removedIndexCards) await this.saveData(this.data);
+      if (restored || syncedMembers || prunedVanished || relocated || renamed || deduped || migratedLayout || this.loadNeedsSave || removedIndexCards) await this.saveData(this.data);
     } finally {
       this.reconciling = false;
     }
@@ -78,21 +81,100 @@ const vaultSyncMethods = {
     this.refreshViews();
   },
 
+  findCardByPath(filePath) {
+    return Object.values(this.data.cards || {}).find((card) => card && card.filePath === filePath) || null;
+  },
+
+  boardFromCardFrontmatter(file) {
+    if (!file || file.extension !== "md") return null;
+    const cache = this.app && this.app.metadataCache && typeof this.app.metadataCache.getFileCache === "function"
+      ? this.app.metadataCache.getFileCache(file)
+      : null;
+    const fm = cache && cache.frontmatter;
+    if (!fm) return null;
+    if (fm["kanux-template"] === true || fm["kanux-board"] === true || fm["kanux-checklist-item"] === true || fm["kanux-members"] === true) {
+      return null;
+    }
+
+    const cardId = fm["kanban-card-id"] ? String(fm["kanban-card-id"]).trim() : "";
+    if (!cardId) return null;
+
+    const boardId = fm["kanban-board-id"] ? String(fm["kanban-board-id"]).trim() : "";
+    return this.findBoard(boardId) || (this.data.cards && this.data.cards[cardId] ? this.findBoard(this.data.cards[cardId].boardId) : null);
+  },
+
   isCardFile(file) {
     return !!this.boardForFile(file);
   },
 
   boardForFile(file) {
     if (!file || !file.path || file.extension !== "md") return null;
-    return this.data.boards.find((board) => {
+    if (this.isMembersFile && this.isMembersFile(file)) return null;
+
+    const byFolder = this.data.boards.find((board) => {
       return board.folderPath
         && file.path.startsWith(`${board.folderPath}/`)
         && !this.isChecklistItemPath(file.path, board)
         && !this.isTemplatePath(file.path, board)
-        && !(this.isMembersFile && this.isMembersFile(file))
         && file.path !== this.boardIndexPath(board)
         && file.path !== this.legacyBoardIndexPath(board);
-    }) || null;
+    });
+    if (byFolder) return byFolder;
+
+    const excludedInBoard = this.data.boards.some((board) => {
+      return this.isChecklistItemPath(file.path, board)
+        || this.isTemplatePath(file.path, board)
+        || file.path === this.boardIndexPath(board)
+        || file.path === this.legacyBoardIndexPath(board);
+    });
+    if (excludedInBoard) return null;
+
+    const tracked = this.findCardByPath(file.path);
+    if (tracked) return this.findBoard(tracked.boardId);
+    return this.boardFromCardFrontmatter(file);
+  },
+
+  handleVaultRename(file, oldPath) {
+    const newPath = file && file.path;
+    if (!newPath || !oldPath || newPath === oldPath) return false;
+
+    const remapPath = (currentPath) => {
+      if (!currentPath) return currentPath;
+      if (currentPath === oldPath) return newPath;
+      return this.replaceFolderPrefix(currentPath, oldPath, newPath);
+    };
+
+    let changed = false;
+    (this.data.boards || []).forEach((board) => {
+      if (!board || !board.folderPath) return;
+      const nextFolder = remapPath(board.folderPath);
+      if (nextFolder === board.folderPath) return;
+      const previousFolder = board.folderPath;
+      board.folderPath = nextFolder;
+      this.replaceBoardFolderPaths(board.id, previousFolder, nextFolder);
+      changed = true;
+    });
+
+    Object.values(this.data.cards || {}).forEach((card) => {
+      if (!card) return;
+      const nextCardPath = remapPath(card.filePath);
+      if (nextCardPath !== card.filePath) {
+        card.filePath = nextCardPath;
+        changed = true;
+      }
+      (card.checklists || []).forEach((checklist) => {
+        (checklist.items || []).forEach((item) => {
+          if (!item || !item.filePath) return;
+          const nextItemPath = remapPath(item.filePath);
+          if (nextItemPath !== item.filePath) {
+            item.filePath = nextItemPath;
+            changed = true;
+          }
+        });
+      });
+    });
+
+    return changed;
   },
 
   checklistItemsFolder(board) {
@@ -135,9 +217,13 @@ const vaultSyncMethods = {
   /**
    * Debounces vault events so a save/rename burst only triggers one rescan.
    */
-  queueCardFolderSync(file, eventName) {
+  queueCardFolderSync(file, eventName, oldPath = null) {
     // Ignore the writes our own startup reconcile makes; it re-imports at the end.
     if (this.reconciling) return;
+    const renamedTracked = eventName === "rename" && oldPath
+      ? this.handleVaultRename(file, oldPath)
+      : false;
+    if (renamedTracked) this.pendingRenameSave = true;
     // Never re-import (and never advance a card's disk signature) while a card
     // modal is open — the modal holds its own copy, so importing underneath it
     // would let its next save overwrite whatever just arrived. Catch up after.
@@ -160,7 +246,7 @@ const vaultSyncMethods = {
     }
     // Also re-sync when the board INDEX file changes, so a list add/rename/reorder
     // made on another device (which only edits the index) is picked up here.
-    if (!this.isCardFile(file) && !this.isBoardFolder(file) && !this.isBoardIndexFile(file)) return;
+    if (!renamedTracked && !this.isCardFile(file) && !this.isBoardFolder(file) && !this.isBoardIndexFile(file)) return;
 
     // Accumulate deletes across the debounce window. A single timer keyed to the
     // LAST event would drop every delete but one in a multi-file delete burst
@@ -175,6 +261,8 @@ const vaultSyncMethods = {
     this.cardFolderSyncTimer = window.setTimeout(async () => {
       const deletes = this.pendingCardDeletes || [];
       this.pendingCardDeletes = [];
+      const hadRename = !!this.pendingRenameSave;
+      this.pendingRenameSave = false;
       let changed = false;
       for (const deleted of deletes) {
         if (this.removeDeletedBoardFolder(deleted)) { changed = true; continue; } // whole board folder gone
@@ -186,7 +274,7 @@ const vaultSyncMethods = {
       // the folder of a board still queued for deletion — so a vault switch that
       // trashes several board folders at once bled the old vault's Kanux
       // folders into the new one (the user had to delete them by hand).
-      if (changed) await this.savePluginData();
+      if (changed || hadRename) await this.savePluginData();
       await this.syncCardsFromFolder();
       this.refreshViews();
     }, 250);
@@ -280,14 +368,16 @@ const vaultSyncMethods = {
       }
     }
 
+    let changed = restored;
     const boards = board ? [board] : this.data.boards;
     for (const item of boards) {
-      await this.syncBoardCardsFromFolder(item);
+      if (await this.syncBoardCardsFromFolder(item)) changed = true;
     }
 
     if (restored) {
       await this.savePluginData();
     }
+    return changed;
   },
 
   // Heal boards corrupted by an earlier bug that created a list titled with the
@@ -348,8 +438,17 @@ const vaultSyncMethods = {
         if (entry.t != null && list.title !== entry.t) { list.title = entry.t; changed = true; }
         const color = cleanColor(entry.c);
         if (color && list.color !== color) { list.color = color; changed = true; }
+        const wipLimit = cleanWipLimit(entry.w);
+        if (cleanWipLimit(list.wipLimit) !== wipLimit) { list.wipLimit = wipLimit; changed = true; }
       } else {
-        list = { id: entry.i, title: entry.t || "List", color: cleanColor(entry.c) || this.defaultListColor(ordered.length), cardIds: [] };
+        list = {
+          id: entry.i,
+          title: entry.t || "List",
+          color: cleanColor(entry.c) || this.defaultListColor(ordered.length),
+          wipLimit: cleanWipLimit(entry.w),
+          collapsed: false,
+          cardIds: [],
+        };
         changed = true;
       }
       ordered.push(list);
@@ -378,31 +477,66 @@ const vaultSyncMethods = {
    * Imports Markdown files from a board folder into that board.
    */
   async syncBoardCardsFromFolder(board) {
-    if (!board || !board.folderPath) return;
+    if (!board || !board.folderPath) return false;
     let changed = false;
     if (this.healQuotedDuplicateLists(board)) changed = true;
     if (await this.reconcileListsFromIndex(board)) changed = true;
     const files = [];
+    const seenPaths = new Set();
+    const pushFile = (file) => {
+      if (!file || !file.path || file.extension !== "md" || seenPaths.has(file.path)) return;
+      seenPaths.add(file.path);
+      files.push(file);
+    };
+
     for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!file.path.startsWith(`${board.folderPath}/`)) continue;
       if (this.isChecklistItemPath(file.path, board)) continue;
       // A template is a card that never joined the board; importing it would
       // put a copy of every template on the board on the next sync.
       if (this.isTemplatePath(file.path, board)) continue;
+      if (this.isMembersFile && this.isMembersFile(file)) continue;
       if (file.path === this.boardIndexPath(board) || file.path === this.legacyBoardIndexPath(board)) continue;
-      if (await this.isGeneratedBoardIndexFile(file)) continue;
-      files.push(file);
+
+      const inBoardFolder = file.path.startsWith(`${board.folderPath}/`);
+      const frontmatterBoard = inBoardFolder ? null : this.boardFromCardFrontmatter(file);
+      if (!inBoardFolder && (!frontmatterBoard || frontmatterBoard.id !== board.id)) continue;
+      if (inBoardFolder && await this.isGeneratedBoardIndexFile(file)) continue;
+      pushFile(file);
     }
+
+    for (const card of Object.values(this.data.cards || {})) {
+      if (!card || card.boardId !== board.id || !card.filePath) continue;
+      const file = this.app.vault.getAbstractFileByPath(card.filePath);
+      if (file && file.extension === "md") pushFile(file);
+    }
+
     if (!files.length) {
       if (changed) await this.savePluginData();
-      return;
+      return changed;
     }
-    if (!board.lists.length) board.lists.push({ id: uid("list"), title: "TODO", cardIds: [] });
+    if (!board.lists.length) {
+      board.lists.push({ id: uid("list"), title: "TODO", cardIds: [] });
+      changed = true;
+    }
+
+    const cardsByPath = new Map();
+    Object.values(this.data.cards || {}).forEach((card) => {
+      if (card && card.filePath) cardsByPath.set(card.filePath, card);
+    });
 
     for (const file of files) {
       const markdown = await this.app.vault.read(file);
+      if (markdown.includes("kanux-board: true") || markdown.includes(BOARD_INDEX_MARKER)) continue;
+      const existingByPath = cardsByPath.get(file.path) || null;
+      if (existingByPath
+        && existingByPath.boardId === board.id
+        && this.diskSignatures.get(existingByPath.id) === markdown
+        && this.findListByCard(existingByPath.id, board)) {
+        continue;
+      }
+
       const parsed = parseCardMarkdown(markdown);
-      const existingByPath = Object.values(this.data.cards).find((card) => card.filePath === file.path);
+      if (parsed.boardId && parsed.boardId !== board.id && this.findBoard(parsed.boardId)) continue;
       const cardId = parsed.id || (existingByPath && existingByPath.id) || uid("card");
       const existing = this.data.cards[cardId] || existingByPath;
       // Resolve the card's list from its frontmatter id, falling back to the list
@@ -412,11 +546,26 @@ const vaultSyncMethods = {
       const targetList = this.findList(parsed.listId, board) || this.findList(existing && existing.listId, board) || board.lists[0];
       const now = new Date().toISOString();
       const card = existing || { id: cardId, createdAt: now };
+      const nextTitle = parsed.title || file.basename;
+      const nextCompleted = parsed.completed !== null ? parsed.completed : !!card.completed;
+      const nextArchived = parsed.archived !== null ? parsed.archived : !!card.archived;
+      const previousSignature = this.diskSignatures.get(card.id || cardId);
+      if (previousSignature !== undefined && previousSignature !== markdown) changed = true;
+      if (existing && (
+        existing.title !== nextTitle
+        || existing.details !== parsed.details
+        || existing.completed !== nextCompleted
+        || existing.archived !== nextArchived
+        || existing.listId !== targetList.id
+        || existing.filePath !== file.path
+      )) {
+        changed = true;
+      }
 
       Object.assign(card, {
         id: card.id || cardId,
         boardId: board.id,
-        title: parsed.title || file.basename,
+        title: nextTitle,
         // Present-but-empty counts as no news, exactly the way labels are read
         // two lines down. A peer on a version that predates this key writes it
         // blank, and a blank must never erase a code that lives only in the
@@ -432,7 +581,8 @@ const vaultSyncMethods = {
         // Same rule as `code` above: an empty list is what an older peer writes
         // for a key it does not model, so it cannot be allowed to win.
         dependencies: normalizeDependencies(parsed.dependencies && parsed.dependencies.length ? parsed.dependencies : card.dependencies),
-        completed: parsed.completed !== null ? parsed.completed : !!card.completed,
+        completed: nextCompleted,
+        archived: nextArchived,
         startDate: parsed.startDate !== null ? parsed.startDate : cleanDate(card.startDate),
         dueDate: parsed.dueDate !== null ? parsed.dueDate : cleanDate(card.dueDate),
         filePath: file.path,
@@ -443,6 +593,7 @@ const vaultSyncMethods = {
       this.diskSignatures.set(card.id, markdown);
 
       if (await this.normalizeCardFilePath(card)) changed = true;
+      cardsByPath.set(card.filePath, card);
 
       if (!this.data.cards[card.id]) {
         this.data.cards[card.id] = card;
@@ -475,6 +626,57 @@ const vaultSyncMethods = {
     });
 
     if (changed) await this.savePluginData();
+    return changed;
+  },
+
+  async relocateMissingCardFiles() {
+    const missingById = new Map();
+    Object.values(this.data.cards || {}).forEach((card) => {
+      if (!card || !card.id) return;
+      const existing = card.filePath && this.app.vault.getAbstractFileByPath(card.filePath);
+      if (!existing || existing.extension !== "md") missingById.set(card.id, card);
+    });
+    if (!missingById.size) return false;
+
+    let changed = false;
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file || !file.path) continue;
+      if (this.isMembersFile && this.isMembersFile(file)) continue;
+      if (this.isBoardIndexFile && this.isBoardIndexFile(file)) continue;
+      if (this.data.boards.some((board) => this.isChecklistItemPath(file.path, board) || this.isTemplatePath(file.path, board))) continue;
+
+      const cache = this.app.metadataCache && typeof this.app.metadataCache.getFileCache === "function"
+        ? this.app.metadataCache.getFileCache(file)
+        : null;
+      const fm = cache && cache.frontmatter;
+      if (fm && (fm["kanux-template"] === true || fm["kanux-board"] === true || fm["kanux-checklist-item"] === true || fm["kanux-members"] === true)) {
+        continue;
+      }
+
+      let cardId = fm && fm["kanban-card-id"] ? String(fm["kanban-card-id"]).trim() : "";
+      if (!cardId) {
+        try {
+          const markdown = await this.app.vault.read(file);
+          if (markdown.includes("kanux-template: true")
+            || markdown.includes("kanux-board: true")
+            || markdown.includes("kanux-checklist-item: true")
+            || markdown.includes("kanux-members: true")) {
+            continue;
+          }
+          cardId = parseCardMarkdown(markdown).id || "";
+        } catch (error) {
+          cardId = "";
+        }
+      }
+      if (!cardId || !missingById.has(cardId)) continue;
+
+      const card = missingById.get(cardId);
+      card.filePath = file.path;
+      missingById.delete(cardId);
+      changed = true;
+      if (!missingById.size) break;
+    }
+    return changed;
   },
 
   /**

@@ -11,11 +11,37 @@ const {
   normalizeChecklists,
   normalizeDependencies,
   parseCardMarkdown,
+  t,
   textLine,
   uid,
 } = require("../helpers");
 const { confirmAction } = require("../modals");
 const { COMPLETION_SOUND_URL } = require("./completion-sound");
+
+function cloneChecklistsForDuplicate(checklists) {
+  const stripped = (Array.isArray(checklists) ? checklists : []).map((group) => ({
+    title: group.title,
+    color: group.color,
+    description: group.description,
+    collapsed: !!group.collapsed,
+    dependencies: [],
+    items: (group.items || []).map((item) => ({
+      text: item.text,
+      done: !!item.done,
+      assignee: item.assignee ? clone(item.assignee) : null,
+      filePath: "",
+    })),
+  }));
+  return normalizeChecklists(stripped, []);
+}
+
+function stripLeadingFrontmatterAndTitle(markdown) {
+  let body = String(markdown || "");
+  const fm = body.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/);
+  if (fm) body = body.slice(fm[0].length);
+  body = body.replace(/^#\s+.+(?:\r?\n){1,2}/, "");
+  return body.trim();
+}
 
 const cardOpsMethods = {
   async addCard(listId) {
@@ -55,6 +81,7 @@ const cardOpsMethods = {
       checklists: normalizeChecklists(seed.checklists, []),
       dependencies: [],
       completed: false,
+      archived: false,
       startDate: "",
       dueDate: "",
       filePath: await this.nextCardPath(title, null, board),
@@ -102,6 +129,7 @@ const cardOpsMethods = {
     if (patch.labels) patch.labels = this.normalizeCardLabels(patch.labels);
     if (Object.prototype.hasOwnProperty.call(patch, "assignees")) patch.assignees = this.normalizeAssignees(patch.assignees);
     if (Object.prototype.hasOwnProperty.call(patch, "completed")) patch.completed = !!patch.completed;
+    if (Object.prototype.hasOwnProperty.call(patch, "archived")) patch.archived = !!patch.archived;
     if (Object.prototype.hasOwnProperty.call(patch, "startDate")) patch.startDate = cleanDate(patch.startDate);
     if (Object.prototype.hasOwnProperty.call(patch, "dueDate")) patch.dueDate = cleanDate(patch.dueDate);
     if (Object.prototype.hasOwnProperty.call(patch, "checklists")) {
@@ -278,9 +306,9 @@ const cardOpsMethods = {
     const affected = Object.values(this.data.cards)
       .filter((card) => (card.labels || []).some((item) => labelKey(item) === key));
     const warning = affected.length
-      ? `Delete label "${storedLabel.name}"? It will be removed from ${affected.length} ${affected.length === 1 ? "card" : "cards"}.`
-      : `Delete label "${storedLabel.name}"?`;
-    if (!await confirmAction(this.app, "Delete label", warning)) return false;
+      ? t(affected.length === 1 ? "core.label.deleteWithCardsOne" : "core.label.deleteWithCardsMany", { name: storedLabel.name, count: affected.length })
+      : t("core.label.deleteEmpty", { name: storedLabel.name });
+    if (!await confirmAction(this.app, t("core.label.deleteTitle"), warning)) return false;
 
     const previousGlobalLabels = clone(this.data.labels || []);
     const previousCardLabels = affected.map((card) => ({
@@ -326,6 +354,7 @@ const cardOpsMethods = {
     card.labels = parsed.labels.length ? this.normalizeCardLabels(parsed.labels) : this.normalizeCardLabels(card.labels || []);
     if (parsed.assignees !== null) card.assignees = parsed.assignees;
     if (parsed.completed !== null) card.completed = parsed.completed;
+    if (parsed.archived !== null) card.archived = parsed.archived;
     if (parsed.startDate !== null) card.startDate = parsed.startDate;
     if (parsed.dueDate !== null) card.dueDate = parsed.dueDate;
     if (parsed.position !== null) card.position = parsed.position;
@@ -354,7 +383,7 @@ const cardOpsMethods = {
     const target = typeof ref === "string" ? ref : ref && ref.target;
     if (!target) return null;
     if (/^https?:\/\//i.test(target)) {
-      return { src: target, name: target.split("/").pop() || "Image", file: null };
+      return { src: target, name: target.split("/").pop() || t("core.imageFallback"), file: null };
     }
 
     const sourcePath = (card && card.filePath) || "";
@@ -368,6 +397,205 @@ const cardOpsMethods = {
     }
     if (!file || !isImagePath(file.path || file.name)) return null;
     return { src: this.app.vault.getResourcePath(file), name: file.name, file };
+  },
+
+  async toggleCardArchived(cardId) {
+    const card = this.data.cards[cardId];
+    if (!card) return false;
+    const nextArchived = !card.archived;
+    await this.updateCard(cardId, { archived: nextArchived });
+    return nextArchived;
+  },
+
+  async archiveCompletedInList(listId) {
+    const list = this.findList(listId);
+    if (!list) return 0;
+
+    const targets = list.cardIds
+      .map((id) => this.data.cards[id])
+      .filter((card) => card && card.completed && !card.archived);
+    if (!targets.length) return 0;
+
+    const targetIds = targets.map((card) => card.id);
+    if (!this.applyingUndo) {
+      this.recordUndo(async () => {
+        for (const id of targetIds) {
+          const card = this.data.cards[id];
+          if (!card) continue;
+          card.archived = false;
+          card.updatedAt = new Date().toISOString();
+          await this.writeCardFile(card);
+        }
+        await this.savePluginData();
+        this.refreshViews();
+      });
+    }
+
+    const now = new Date().toISOString();
+    for (const card of targets) {
+      card.archived = true;
+      card.updatedAt = now;
+      await this.writeCardFile(card);
+    }
+    await this.savePluginData();
+    this.refreshViews();
+    return targets.length;
+  },
+
+  async duplicateCard(cardId) {
+    const source = this.data.cards[cardId];
+    if (!source) return "";
+    const board = this.findBoardForCard(source);
+    const list = this.findList(source.listId, board) || this.findListByCard(cardId, board);
+    if (!board || !list) return "";
+
+    const title = t("core.copyTitle", { title: textLine(source.title) || t("core.cardFallback") });
+    const now = new Date().toISOString();
+    const copy = {
+      id: uid("card"),
+      boardId: board.id,
+      title,
+      code: "",
+      listId: list.id,
+      labels: this.normalizeCardLabels(clone(source.labels || [])),
+      assignees: this.normalizeAssignees(clone(source.assignees || [])),
+      details: String(source.details || ""),
+      checklists: cloneChecklistsForDuplicate(source.checklists),
+      dependencies: [],
+      completed: false,
+      archived: false,
+      startDate: cleanDate(source.startDate),
+      dueDate: cleanDate(source.dueDate),
+      filePath: await this.nextCardPath(title, null, board),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.data.cards[copy.id] = copy;
+    const sourceIndex = list.cardIds.indexOf(cardId);
+    if (sourceIndex === -1) list.cardIds.push(copy.id);
+    else list.cardIds.splice(sourceIndex + 1, 0, copy.id);
+
+    if (!this.applyingUndo) {
+      const createdId = copy.id;
+      this.recordUndo(async () => { await this.deleteCard(createdId); });
+    }
+    await this.writeListCardFiles(list);
+    await this.savePluginData();
+    this.refreshViews();
+    return copy.id;
+  },
+
+  async moveCardToBoard(cardId, targetBoardId, targetListId, options = {}) {
+    const card = this.data.cards[cardId];
+    const sourceBoard = this.findBoardForCard(card);
+    const targetBoard = this.findBoard(targetBoardId);
+    const targetList = this.findList(targetListId, targetBoard);
+    if (!card || !targetBoard || !targetList) return false;
+
+    const previousFilePath = card.filePath;
+    const moved = await this.moveCard(cardId, targetListId);
+    if (!moved) return false;
+
+    const shouldMoveFile = options.moveFile !== false
+      && sourceBoard
+      && sourceBoard.id !== targetBoard.id
+      && sourceBoard.folderPath
+      && previousFilePath
+      && previousFilePath.startsWith(`${sourceBoard.folderPath}/`);
+
+    if (shouldMoveFile) {
+      const file = this.app.vault.getAbstractFileByPath(previousFilePath);
+      if (file && file.extension === "md") {
+        const nextPath = await this.nextCardPath(card.title, null, targetBoard);
+        if (nextPath !== previousFilePath) {
+          await this.app.fileManager.renameFile(file, nextPath);
+          card.filePath = nextPath;
+          await this.writeCardFile(card);
+          await this.savePluginData();
+          this.refreshViews();
+        }
+      }
+    }
+    return true;
+  },
+
+  async linkExistingNoteAsCard(file, listId) {
+    if (!file || file.extension !== "md") return "";
+    const existing = this.findCardByPath ? this.findCardByPath(file.path) : null;
+    if (existing) return existing.id;
+
+    const board = this.data.boards.find((item) => item.lists.some((list) => list.id === listId));
+    const list = this.findList(listId, board);
+    if (!board || !list) return "";
+
+    const markdown = await this.app.vault.read(file);
+    const parsed = parseCardMarkdown(markdown);
+    const hasDetailsSection = /^##\s+(?:Details|Detalles|Detaylar)\b/im.test(markdown);
+    const details = hasDetailsSection ? parsed.details : stripLeadingFrontmatterAndTitle(markdown);
+    const now = new Date().toISOString();
+    const card = {
+      id: parsed.id || uid("card"),
+      boardId: board.id,
+      title: parsed.title || file.basename,
+      code: cleanCardCode(parsed.code),
+      listId,
+      labels: this.normalizeCardLabels(parsed.labels || []),
+      assignees: this.normalizeAssignees(parsed.assignees || []),
+      details,
+      checklists: normalizeChecklists(parsed.checklists, []),
+      dependencies: normalizeDependencies(parsed.dependencies || []),
+      completed: parsed.completed !== null ? parsed.completed : false,
+      archived: parsed.archived !== null ? parsed.archived : false,
+      startDate: cleanDate(parsed.startDate),
+      dueDate: cleanDate(parsed.dueDate),
+      filePath: file.path,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.diskSignatures.set(card.id, markdown);
+    this.data.cards[card.id] = card;
+    list.cardIds.unshift(card.id);
+    if (!this.applyingUndo) {
+      const createdId = card.id;
+      this.recordUndo(async () => {
+        this.data.boards.forEach((b) => b.lists.forEach((l) => {
+          l.cardIds = l.cardIds.filter((id) => id !== createdId);
+        }));
+        delete this.data.cards[createdId];
+        await this.savePluginData();
+        this.refreshViews();
+      });
+    }
+    await this.writeListCardFiles(list);
+    await this.savePluginData();
+    this.refreshViews();
+    return card.id;
+  },
+
+  getArchivedCards(boardId = null) {
+    const board = (boardId ? this.findBoard(boardId) : null) || this.getBoard();
+    if (!board || !Array.isArray(board.lists)) return [];
+    const items = [];
+    board.lists.forEach((list) => {
+      (list.cardIds || []).forEach((cardId) => {
+        const card = this.data.cards && this.data.cards[cardId];
+        if (card && card.archived) items.push({ card, list });
+      });
+    });
+    return items;
+  },
+
+  async deleteArchivedCardsInBoard(boardId = null) {
+    const items = this.getArchivedCards(boardId);
+    if (!items.length) return 0;
+    for (const { card } of items) {
+      await this.deleteCard(card.id, false);
+    }
+    await this.savePluginData();
+    this.refreshViews();
+    return items.length;
   },
 };
 

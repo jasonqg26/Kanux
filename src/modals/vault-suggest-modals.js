@@ -1,12 +1,12 @@
 const { FuzzySuggestModal } = require("obsidian");
-const { isImagePath } = require("../helpers");
+const { isImagePath, t } = require("../helpers");
 
 // Fuzzy pickers over vault files.
 class VaultNoteSuggestModal extends FuzzySuggestModal {
   constructor(app, onChoose) {
     super(app);
     this.onChoose = onChoose;
-    this.setPlaceholder("Search Markdown notes in this vault...");
+    this.setPlaceholder(t("modals.vaultSuggest.notesPlaceholder"));
   }
 
   getItems() {
@@ -26,7 +26,7 @@ class VaultBackgroundSuggestModal extends FuzzySuggestModal {
   constructor(app, onChoose) {
     super(app);
     this.onChoose = onChoose;
-    this.setPlaceholder("Choose an image from the vault");
+    this.setPlaceholder(t("modals.vaultSuggest.imagePlaceholder"));
   }
 
   getItems() {

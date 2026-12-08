@@ -1,5 +1,5 @@
 const { Notice } = require("obsidian");
-const { createElement, imageSizeFromMarkup, imageMarkupWithSize } = require("../helpers");
+const { createElement, imageSizeFromMarkup, imageMarkupWithSize, t } = require("../helpers");
 const { imageStamp, safeImageFileName } = require("./modal-ui");
 
 // Image handling for the card details field: display sizing, interactive
@@ -49,8 +49,8 @@ function gridColumnWidth(modal, containerWidth, columns) {
 function enableImageResize(modal, wrap, img, options) {
   const { getMarkup, onCommit } = options;
   const handle = createElement("div", "ot-img-resize");
-  handle.title = "Drag to resize";
-  handle.setAttribute("aria-label", "Resize image");
+  handle.title = t("modals.details.resizeDragTitle");
+  handle.setAttribute("aria-label", t("modals.details.resizeAria"));
   const chip = createElement("div", "ot-img-size-chip is-hidden");
   wrap.append(handle, chip);
 
@@ -159,7 +159,7 @@ async function insertImageFromFile(modal, file) {
       && /\.[a-z0-9]+$/i.test(rawName)
       && rawName.toLowerCase() !== "image.png"
       && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\./i.test(rawName);
-    const fileName = safeImageFileName(realName ? rawName : `Pasted image ${imageStamp()}.${ext}`, ext);
+    const fileName = safeImageFileName(realName ? rawName : `${t("modals.details.pastedImagePrefix")} ${imageStamp()}.${ext}`, ext);
     const sourcePath = (modal.card && modal.card.filePath) || "";
     // Card media lives in <board>/attachments so the board folder stays tidy.
     const board = modal.plugin.findBoardForCard(modal.card);
@@ -203,7 +203,7 @@ async function insertImageFromFile(modal, file) {
     }
   } catch (error) {
     console.error(error);
-    new Notice("Couldn't add the image.");
+    new Notice(t("modals.details.addImageFailed"));
   }
 }
 

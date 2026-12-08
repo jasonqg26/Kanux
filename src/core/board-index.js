@@ -6,6 +6,7 @@ const {
   LEGACY_BOARD_INDEX_SUFFIX,
   cardFileBaseName,
   cleanColor,
+  cleanWipLimit,
   decodeListMeta,
   encodeListMeta,
   parseCardMarkdown,
@@ -42,6 +43,158 @@ const boardIndexMethods = {
       && this.data.boards.some((board) => file.path === this.boardIndexPath(board) || file.path === this.legacyBoardIndexPath(board)));
   },
 
+  async findBoardIndexInFolder(folderPath) {
+    const clean = String(folderPath || "").replace(/^\/+|\/+$/g, "");
+    if (!clean) return null;
+    const prefix = `${clean}/`;
+    const leaf = clean.split("/").pop();
+    const preferred = new Set([`${prefix}${leaf}.md`, `${prefix}${LEGACY_BOARD_INDEX_SUFFIX}`]);
+    const candidates = this.app.vault.getMarkdownFiles()
+      .filter((file) => file && file.path && file.path.startsWith(prefix) && !file.path.slice(prefix.length).includes("/"))
+      .sort((a, b) => (preferred.has(a.path) ? 0 : 1) - (preferred.has(b.path) ? 0 : 1));
+
+    for (const file of candidates) {
+      const markdown = await this.app.vault.read(file);
+      if (markdown.includes("kanux-board: true") || markdown.includes(BOARD_INDEX_MARKER)) {
+        return { file, markdown };
+      }
+    }
+    return null;
+  },
+
+  async buildBoardFromIndexMarkdown(folderPath, markdown) {
+    const fmBoardId = markdown.match(/^kanux-board-id:\s*(.+?)\s*$/m);
+    const parsedBoardId = fmBoardId ? textLine(fmBoardId[1]) : "";
+    const explicitIndex = markdown.includes("kanux-board: true");
+    const heading = markdown.match(/^#\s+(.+?)(?:\s+Board)?\s*$/m);
+    const board = {
+      id: parsedBoardId || uid("board"),
+      name: textLine(heading && heading[1]) || folderPath.split("/").pop(),
+      folderPath,
+      lists: [],
+    };
+    const listsById = new Map();
+    const listMeta = decodeListMeta(markdown);
+    const metaLists = listMeta && Array.isArray(listMeta.lists) ? listMeta.lists : null;
+    const metaTombstones = new Set(listMeta && Array.isArray(listMeta.deleted) ? listMeta.deleted : []);
+    board.deletedListIds = Array.from(metaTombstones);
+    if (metaLists && metaLists.length) {
+      for (const entry of metaLists) {
+        if (!entry || !entry.i || listsById.has(entry.i) || metaTombstones.has(entry.i)) continue;
+        const list = {
+          id: entry.i,
+          title: entry.t || "List",
+          color: cleanColor(entry.c) || this.defaultListColor(board.lists.length),
+          wipLimit: cleanWipLimit(entry.w),
+          collapsed: false,
+          cardIds: [],
+        };
+        listsById.set(entry.i, list);
+        board.lists.push(list);
+      }
+    }
+
+    const sectionMatches = Array.from(markdown.matchAll(/^##\s+(.+)$/gm));
+    let restoredCards = 0;
+
+    for (let index = 0; index < sectionMatches.length; index += 1) {
+      const match = sectionMatches[index];
+      const next = sectionMatches[index + 1];
+      const title = textLine(match[1]) || "Untitled list";
+      const body = markdown.slice(match.index + match[0].length, next ? next.index : markdown.length);
+      const links = Array.from(body.matchAll(/\[\[([^|\]]+)(?:\|[^\]]+)?\]\]/g));
+      const fallbackList = { id: uid("list"), title, color: this.defaultListColor(board.lists.length), cardIds: [] };
+      const listCountBefore = board.lists.length;
+
+      for (const link of links) {
+        const target = link[1].endsWith(".md") ? link[1] : `${link[1]}.md`;
+        const cardFile = this.app.vault.getAbstractFileByPath(target);
+        if (!cardFile || cardFile.extension !== "md") continue;
+
+        const parsed = parseCardMarkdown(await this.app.vault.read(cardFile));
+        if (parsed.boardId) board.id = parsed.boardId;
+        const listId = parsed.listId || uid("list");
+        // With metadata present, NEVER create a list from a card link — the
+        // meta is authoritative, and a card with a divergent list id must not
+        // spawn a duplicate. It falls back to a real list on card import.
+        if (!metaLists && !listsById.has(listId)) {
+          const list = { id: listId, title, color: this.defaultListColor(board.lists.length), cardIds: [] };
+          listsById.set(listId, list);
+          board.lists.push(list);
+        }
+        restoredCards += 1;
+      }
+
+      if (!metaLists && explicitIndex && board.lists.length === listCountBefore) board.lists.push(fallbackList);
+    }
+
+    return {
+      board,
+      parsedBoardId,
+      explicitIndex,
+      restoredCards,
+      hasMetaLists: !!(metaLists && metaLists.length),
+    };
+  },
+
+  async buildBoardFromCardNotesInFolder(folderPath) {
+    const clean = String(folderPath || "").replace(/^\/+|\/+$/g, "");
+    if (!clean) return null;
+    const prefix = `${clean}/`;
+    const checklistPrefix = `${prefix}checklist-items/`;
+    const templatesPrefix = `${prefix}templates/`;
+
+    let parsedBoardId = "";
+    let cardCount = 0;
+    const listsById = new Map();
+    const lists = [];
+
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file || !file.path || !file.path.startsWith(prefix)) continue;
+      if (file.path.startsWith(checklistPrefix) || file.path.startsWith(templatesPrefix)) continue;
+      if (this.isMembersFile && this.isMembersFile(file)) continue;
+
+      const markdown = await this.app.vault.read(file);
+      if (markdown.includes("kanux-board: true")
+        || markdown.includes("kanux-template: true")
+        || markdown.includes("kanux-checklist-item: true")
+        || markdown.includes("kanux-members: true")) {
+        continue;
+      }
+
+      const parsed = parseCardMarkdown(markdown);
+      if (!parsed.id && !parsed.boardId && !parsed.listId) continue;
+
+      cardCount += 1;
+      if (!parsedBoardId && parsed.boardId) parsedBoardId = parsed.boardId;
+      if (parsed.listId && !listsById.has(parsed.listId)) {
+        const list = {
+          id: parsed.listId,
+          title: lists.length === 0 ? "To do" : `List ${lists.length + 1}`,
+          color: this.defaultListColor(lists.length),
+          cardIds: [],
+        };
+        listsById.set(parsed.listId, list);
+        lists.push(list);
+      }
+    }
+
+    if (!cardCount) return null;
+    if (!lists.length) {
+      lists.push({ id: uid("list"), title: "To do", color: this.defaultListColor(0), cardIds: [] });
+    }
+
+    return {
+      board: {
+        id: parsedBoardId || uid("board"),
+        name: clean.split("/").pop() || "Board",
+        folderPath: clean,
+        lists,
+      },
+      parsedBoardId,
+    };
+  },
+
   async restoreBoardsFromIndexFiles() {
     const knownFolders = new Set(this.data.boards.map((board) => board.folderPath).filter(Boolean));
     const indexFiles = this.app.vault.getMarkdownFiles().filter((file) => this.isPotentialBoardIndexFile(file));
@@ -54,75 +207,26 @@ const boardIndexMethods = {
       const folderPath = indexFile.path.split("/").slice(0, -1).join("/");
       if (!folderPath || knownFolders.has(folderPath)) continue;
 
-      const explicitIndex = markdown.includes("kanux-board: true");
-      const heading = markdown.match(/^#\s+(.+?)(?:\s+Board)?\s*$/m);
-      const board = {
-        id: uid("board"),
-        name: textLine(heading && heading[1]) || folderPath.split("/").pop(),
-        folderPath,
-        lists: [],
-      };
-      // The index frontmatter carries the board's real id. Prefer it so a board
-      // adopted from a synced index keeps the SAME id on every device — including
-      // a board that has lists but no cards yet. Without this the adopter mints a
-      // fresh uid, and since each device then regenerates the index with its own
-      // id, the two devices rewrite the id back and forth on every sync forever.
-      // (A card's kanban-board-id below agrees, and is the fallback for legacy
-      // indexes written before this frontmatter line existed.)
-      const fmBoardId = markdown.match(/^kanux-board-id:\s*(.+?)\s*$/m);
-      if (fmBoardId && textLine(fmBoardId[1])) board.id = textLine(fmBoardId[1]);
-      const listsById = new Map();
-      // Build the list structure from the synced metadata (correct ids/titles/
-      // colors/order) so a board discovered here matches other devices; cards
-      // then attach by their list id below. Legacy indexes (no meta) keep the
-      // old heading/card-derived reconstruction.
-      const listMeta = decodeListMeta(markdown);
-      const metaLists = listMeta && Array.isArray(listMeta.lists) ? listMeta.lists : null;
-      const metaTombstones = new Set(listMeta && Array.isArray(listMeta.deleted) ? listMeta.deleted : []);
-      board.deletedListIds = Array.from(metaTombstones);
-      if (metaLists && metaLists.length) {
-        for (const entry of metaLists) {
-          if (!entry || !entry.i || listsById.has(entry.i) || metaTombstones.has(entry.i)) continue;
-          const list = { id: entry.i, title: entry.t || "List", color: cleanColor(entry.c) || this.defaultListColor(board.lists.length), cardIds: [] };
-          listsById.set(entry.i, list);
-          board.lists.push(list);
-        }
-      }
-      const sectionMatches = Array.from(markdown.matchAll(/^##\s+(.+)$/gm));
-      let restoredCards = 0;
+      const {
+        board,
+        parsedBoardId,
+        explicitIndex,
+        restoredCards,
+        hasMetaLists,
+      } = await this.buildBoardFromIndexMarkdown(folderPath, markdown);
 
-      for (let index = 0; index < sectionMatches.length; index += 1) {
-        const match = sectionMatches[index];
-        const next = sectionMatches[index + 1];
-        const title = textLine(match[1]) || "Untitled list";
-        const body = markdown.slice(match.index + match[0].length, next ? next.index : markdown.length);
-        const links = Array.from(body.matchAll(/\[\[([^|\]]+)(?:\|[^\]]+)?\]\]/g));
-        const fallbackList = { id: uid("list"), title, color: this.defaultListColor(board.lists.length), cardIds: [] };
-        const listCountBefore = board.lists.length;
-
-        for (const link of links) {
-          const target = link[1].endsWith(".md") ? link[1] : `${link[1]}.md`;
-          const cardFile = this.app.vault.getAbstractFileByPath(target);
-          if (!cardFile || cardFile.extension !== "md") continue;
-
-          const parsed = parseCardMarkdown(await this.app.vault.read(cardFile));
-          if (parsed.boardId) board.id = parsed.boardId;
-          const listId = parsed.listId || uid("list");
-          // With metadata present, NEVER create a list from a card link — the
-          // meta is authoritative, and a card with a divergent list id must not
-          // spawn a duplicate. It falls back to a real list on card import.
-          if (!metaLists && !listsById.has(listId)) {
-            const list = { id: listId, title, color: this.defaultListColor(board.lists.length), cardIds: [] };
-            listsById.set(listId, list);
-            board.lists.push(list);
-          }
-          restoredCards += 1;
-        }
-
-        if (!metaLists && explicitIndex && board.lists.length === listCountBefore) board.lists.push(fallbackList);
+      const existingBoard = parsedBoardId ? this.findBoard(parsedBoardId) : null;
+      if (existingBoard && existingBoard.folderPath && existingBoard.folderPath !== folderPath
+        && !this.app.vault.getAbstractFileByPath(existingBoard.folderPath)) {
+        const previousFolder = existingBoard.folderPath;
+        existingBoard.folderPath = folderPath;
+        this.replaceBoardFolderPaths(existingBoard.id, previousFolder, folderPath);
+        knownFolders.add(folderPath);
+        changed = true;
+        continue;
       }
 
-      if (!explicitIndex && !restoredCards && !(metaLists && metaLists.length)) continue;
+      if (!explicitIndex && !restoredCards && !hasMetaLists) continue;
       this.data.boards.push(board);
       knownFolders.add(folderPath);
       changed = true;
@@ -184,6 +288,8 @@ const boardIndexMethods = {
         id: entry.i,
         title: entry.t || (existing && existing.title) || "List",
         color: cleanColor(entry.c) || (existing && existing.color) || this.defaultListColor(index),
+        wipLimit: cleanWipLimit(entry.w),
+        collapsed: !!(existing && existing.collapsed),
         cardIds: existing ? existing.cardIds : [],
       });
     });

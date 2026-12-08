@@ -5,9 +5,9 @@
 
 Kanux is a focused kanban and table view for Obsidian. Every card stays a real Markdown note in your vault, so your tasks remain searchable, linkable, portable, and editable outside the board.
 
-Use it locally with as many boards as you need, or pair it with **Sync Deck** for cross-device sync, shared vaults, member assignment, and live presence.
+Use it locally with as many boards as you need, or pair it with **Sync Deck** for cross-device sync, shared vaults, member assignment, and live presence. The interface supports **English** and **Español** (configurable in **Settings → Kanux**, or automatically following your Obsidian language).
 
-![Kanux running in a full Obsidian workspace](<docs/images/Full window.png>)
+![Kanux running in a full Obsidian workspace](<kanux-docs/images/Full window.png>)
 
 ## Screenshots
 
@@ -15,36 +15,36 @@ Use it locally with as many boards as you need, or pair it with **Sync Deck** fo
 
 Organize Markdown-backed cards visually on the Board, then switch to Table for searching, filtering, sorting, and editing the same data in a structured overview.
 
-![Kanux Board view with colored lists and cards](<docs/images/Kanux Board.png>)
+![Kanux Board view with colored lists and cards](<kanux-docs/images/Kanux Board.png>)
 
-![Kanux Table view with filters, lists, dates, and labels](<docs/images/Kanux Table.png>)
+![Kanux Table view with filters, lists, dates, and labels](<kanux-docs/images/Kanux Table.png>)
 
 ### Cards and Markdown workflow
 
 Open a card to manage its labels, dates, Markdown description, checklists, and progress without losing access to the underlying notes.
 
-![Complete Kanux card editor](<docs/images/View of the card.png>)
+![Complete Kanux card editor](<kanux-docs/images/View of the card.png>)
 
 Descriptions are written in an embedded Obsidian editor with Live Preview, a formatting toolbar, and note and tag autocompletion. On wide screens it opens as a side panel beside the card, and everything saves as you type.
 
-![Card description open in the embedded Markdown editor side panel](<docs/images/Native Markdown Editor.png>)
+![Card description open in the embedded Markdown editor side panel](<kanux-docs/images/Native Markdown Editor.png>)
 
 <details>
 <summary>More card details</summary>
 
 #### Dates
 
-![Start and due dates displayed on a card](<docs/images/View of the date on a card.png>)
+![Start and due dates displayed on a card](<kanux-docs/images/View of the date on a card.png>)
 
 #### Checklist descriptions
 
 Each checklist can carry its own line of context above its items.
 
-![Description written for a single checklist](<docs/images/Description for a checklist.png>)
+![Description written for a single checklist](<kanux-docs/images/Description for a checklist.png>)
 
 #### Markdown linked to a checklist task
 
-![Expanded Markdown document linked to a checklist task](<docs/images/View of the document linked to a check-list-item.png>)
+![Expanded Markdown document linked to a checklist task](<kanux-docs/images/View of the document linked to a check-list-item.png>)
 
 </details>
 
@@ -52,34 +52,34 @@ Each checklist can carry its own line of context above its items.
 
 Save any card as a template, or build one from scratch, and start a new card from it in any list. Templates live as ordinary notes inside the board folder and never appear on the board itself.
 
-![Add card menu listing the board's card templates](<docs/images/Templates for the cards.png>)
+![Add card menu listing the board's card templates](<kanux-docs/images/Templates for the cards.png>)
 
 A template can also number the cards it makes: pick a prefix, the separator between prefix and number, the next number, and how many digits it pads to. The code is stored on the card instead of in its title, so renaming a card keeps its identifier and Table search still finds it.
 
-![Template editor with incremental numbering enabled](<docs/images/Modal for creating new templates.png>)
+![Template editor with incremental numbering enabled](<kanux-docs/images/Modal for creating new templates.png>)
 
 ### Dependencies and blocking
 
 A card, and each of its checklists, can depend on other cards. Every dependency picks how hard an unmet one gates the work: **linked** for information only, **warning** to ask before continuing, or **blocking** to stop the action outright.
 
-![Card sidebar showing blocking, warning, and linked dependencies](<docs/images/Card modality with dependencies.png>)
+![Card sidebar showing blocking, warning, and linked dependencies](<kanux-docs/images/Card modality with dependencies.png>)
 
 Card dependencies gate moving the card to another list, while checklist dependencies gate ticking that checklist's items. The strongest unmet level wins, and a dependency whose card was deleted never blocks.
 
-![Dependencies attached to a single checklist](<docs/images/Checklists with dependencies.png>)
+![Dependencies attached to a single checklist](<kanux-docs/images/Checklists with dependencies.png>)
 
 ### Filters and multiple boards
 
 Use searchable label filters on large boards and move between independent boards directly from the Kanux interface.
 
-![Filtering cards by labels](<docs/images/Filters by tags.png>)
+![Filtering cards by labels](<kanux-docs/images/Filters by tags.png>)
 
 <details>
 <summary>Board navigation</summary>
 
-![Overview containing multiple Kanux boards](<docs/images/View of multiple boards.png>)
+![Overview containing multiple Kanux boards](<kanux-docs/images/View of multiple boards.png>)
 
-![Quick access to other Kanux boards](<docs/images/Easy access to your other boards.png>)
+![Quick access to other Kanux boards](<kanux-docs/images/Easy access to your other boards.png>)
 
 </details>
 
@@ -87,16 +87,16 @@ Use searchable label filters on large boards and move between independent boards
 
 Customize each board independently without changing the active Obsidian theme. Backgrounds support solid colors, gradients, and local images with adjustable fitting and darkening, and a preview strip at the top shows what the board will get — including how card codes are drawn — as you change it.
 
-![Kanux per-board customization window with its live preview strip](<docs/images/View to customize your Kanux dashboard..png>)
+![Kanux per-board customization window with its live preview strip](<kanux-docs/images/View to customize your Kanux dashboard..png>)
 
 <details>
 <summary>Background customization examples</summary>
 
-![Kanux background customization controls](<docs/images/Full customization of the Kanux background.png>)
+![Kanux background customization controls](<kanux-docs/images/Full customization of the Kanux background.png>)
 
-![Kanux board with a customized image background](<docs/images/Customized background with an image.png>)
+![Kanux board with a customized image background](<kanux-docs/images/Customized background with an image.png>)
 
-![Alternative Kanux board with a customized image background](<docs/images/Customized background with an image 2.png>)
+![Alternative Kanux board with a customized image background](<kanux-docs/images/Customized background with an image 2.png>)
 
 </details>
 
@@ -104,14 +104,14 @@ Customize each board independently without changing the active Obsidian theme. B
 
 Sync Deck adds shared vaults, member assignment, card locks, and live presence while keeping local-only Kanux usage independent.
 
-![Kanux card with Sync Deck collaboration enabled](<docs/images/View of a card with the sync functionality enabled.png>)
+![Kanux card with Sync Deck collaboration enabled](<kanux-docs/images/View of a card with the sync functionality enabled.png>)
 
 <details>
 <summary>Member assignment and live collaboration</summary>
 
-![Assigning specific checklist tasks to team members](<docs/images/Assign specific tasks to members of your team.png>)
+![Assigning specific checklist tasks to team members](<kanux-docs/images/Assign specific tasks to members of your team.png>)
 
-![Multiple people collaborating through Sync Deck](<docs/images/Ability to work with multiple people tacks to Sync Deck.png>)
+![Multiple people collaborating through Sync Deck](<kanux-docs/images/Ability to work with multiple people tacks to Sync Deck.png>)
 
 </details>
 
@@ -119,10 +119,10 @@ Sync Deck adds shared vaults, member assignment, card locks, and live presence w
 
 ## Features
 
-- **Flexible boards and lists:** Create multiple independent boards, organize colored lists, and reorder cards or complete lists with drag and drop.
-- **Board and Table views:** Manage the same cards visually or through a searchable, sortable, and configurable table.
-- **Complete card management:** Create, edit, complete, move, export, or delete cards with titles, dates, labels, members, descriptions, images, and progress information.
-- **Labels and dates:** Use reusable colored labels, flexible display modes, start dates, due dates, ranges, and overdue indicators.
+- **Flexible boards and lists:** Create multiple independent boards, organize colored lists, collapse columns locally to save space, set optional per-list WIP limits with overflow warnings, and reorder cards or complete lists with drag and drop (including dropping cards onto collapsed columns).
+- **Board and Table views with shared filters:** Manage the same cards visually or through a configurable table, with shared search and filters in both views — filter by list, labels, assigned members (including unassigned), due date status (overdue, today, this week, no dates), completion, and archive state.
+- **Complete card management:** Create, edit, complete, duplicate, archive (hiding old cards without deleting their Markdown notes, and restore or delete them anytime from **Archived**), move across boards (moving the `.md` note or keeping its custom location), link existing vault notes as cards, export to PDF, or trash cards.
+- **Labels, members, and dates:** Use reusable colored labels, flexible display modes, local or Sync Deck team members stored in `Kanux Members.md` (with an optional **Team mode** toggle in Settings if you work solo), start dates, due dates, ranges, and overdue indicators.
 - **Rich Markdown descriptions:** Write and render formatted descriptions with links, lists, quotes, code, Obsidian note references, and collapsible long content. Typing is saved as you go, so a closed modal never costs you a paragraph.
 - **Embedded Obsidian editor:** Write descriptions and checklist notes in a real Live Preview editor, with a formatting toolbar for headings, emphasis, lists, quotes, links, vault links, dividers and inline code, plus note and tag autocompletion. On wide screens it opens as a side panel beside the card, and `Mod+S` or `Esc` closes the field instead of escaping to Obsidian.
 - **Images and attachments:** Add, paste, resize, arrange, reorder, copy, and manage images while keeping attachments organized inside the vault.
@@ -130,8 +130,8 @@ Sync Deck adds shared vaults, member assignment, card locks, and live presence w
 - **Card templates:** Save any card as a template — title, labels, members, description and colored checklists — and start new cards from it in one click, with the caret waiting in the first blank. Give a template a running code (BUG-014) and every card it makes carries its own identifier, kept through renames and searchable. Review, edit and delete them from one place.
 - **Dependencies and blocking:** Make a card — or a single checklist — depend on other cards, and pick per dependency whether an unfinished one blocks nothing, asks for confirmation, or blocks the action completely.
 - **Per-board appearance:** Customize backgrounds, colors, spacing, typography, density, borders, shadows, animations, labels, image fitting and the look of card codes, with a live preview strip that shows the result as you change it; save presets or copy an appearance from another board.
-- **Native Obsidian storage:** Keep cards as normal Markdown notes with frontmatter, graph connections, automatic file discovery, external-change synchronization, and migration support.
-- **Productivity and accessibility:** Use commands, undo supported changes, keyboard navigation, responsive layouts, visible focus states, and reduced-motion support.
+- **Native Obsidian storage:** Configure a default parent folder for new boards in Settings (or keep them at the vault root), freely relocate card `.md` notes or board folders anywhere in the vault without duplicates or broken links, and keep graph connections, automatic file discovery, and external-change synchronization working.
+- **Productivity and commands:** Use Obsidian command palette actions (`Open board`, `Switch board`, `Toggle Board / Table view`, `Add card to first list`, `Quick add card`, `Create card from current note`, `Open archived cards`, `Undo last change`), `Cmd/Ctrl+Z` undo for board operations, keyboard navigation, visible focus states, and reduced-motion support.
 - **Offline-first operation:** Use local boards without an account, permanent connection, or dependency on Sync Deck.
 - **Optional Sync Deck collaboration:** Synchronize encrypted board content across devices, share vaults, assign members, display live presence, and prevent conflicting edits with card locks.
 
@@ -147,11 +147,11 @@ Use **Open note** in the card editor whenever you want to work directly in the u
 
 ## Markdown storage
 
-Each board lives in its own readable folder:
+By default each board lives in its own readable folder (under the **Default boards folder** set in Settings, or at the vault root when blank). You can also move any card `.md` note or board folder anywhere in the vault — Kanux tracks renames and keeps your cards connected without duplicating files:
 
 ```text
 Product Launch/
-├── Product Launch.md          board index: list order and graph links
+├── Product Launch.md          board index: list order, WIP limits, and graph links
 ├── cards/
 │   ├── Prepare onboarding checklist.md
 │   └── Write launch announcement.md
@@ -162,7 +162,7 @@ Product Launch/
 └── attachments/               images pasted into a description
 ```
 
-The board index keeps list order and graph links connected. Card metadata lives in frontmatter, while the description and checklist remain ordinary Markdown. The plugin folder stores the local UI state; your task content stays in the vault.
+The board index keeps list order, optional WIP limits, and graph links connected. Card metadata lives in frontmatter, while the description and checklist remain ordinary Markdown. The plugin folder stores the local UI state (such as active filters, collapsed columns, and view mode); your task content stays in the vault.
 
 ### What a card note carries
 
@@ -175,7 +175,7 @@ The board index keeps list order and graph links connected. Card metadata lives 
 | `kanux-board`, `kanux-list`, `kanux-list-color` | Readable names and the list color, so the note makes sense on its own |
 | `labels`, `assignees` | Colored labels and assigned members |
 | `depends-on` | Dependencies as `card-id\|none\|warn\|block` |
-| `completed`, `start`, `due` | Progress and dates |
+| `completed`, `archived`, `start`, `due` | Progress, archive state, and dates |
 
 A checklist keeps its own metadata in hidden comments on its heading (`kanux-checklist-id`, `kanux-checklist-color`, `kanux-checklist-depends`, `kanux-checklist-collapsed`) and one per item (`kanux-item-id`), so groups, colors, dependencies and folded state all survive a sync to another device.
 
@@ -292,7 +292,13 @@ Obsidian loads the generated `main.js`. Then run the four test suites — `helpe
 node tests/helpers.test.js && node tests/modals.test.js && node tests/plugin.test.js && node tests/board-view.test.js
 ```
 
-`AGENTS.md` has the full checklist, including the syntax pass over every file in `src/` and the CSS rules the project does not allow. `docs/ARCHITECTURE.md` maps the modules, and `docs/HELPERS-CATALOG.md` lists the shared utilities — check it before writing a new helper.
+`AGENTS.md` has the full checklist, including the syntax pass over every file in `src/` and the CSS rules the project does not allow. `kanux-docs/ARCHITECTURE.md` maps the modules, and `kanux-docs/HELPERS-CATALOG.md` lists the shared utilities — check it before writing a new helper.
+
+To regenerate the local Graphify code knowledge graph (`graphify-out/`, gitignored via `.gitignore` and scoped via `.graphifyignore`), run:
+
+```bash
+graphify update . --force
+```
 
 To try a build in a real vault, copy `main.js` and `styles.css` into `Your Vault/.obsidian/plugins/kanux/` and reload Obsidian.
 

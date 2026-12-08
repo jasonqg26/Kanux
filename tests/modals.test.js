@@ -6,6 +6,9 @@ class ObsidianBase {
   constructor(app) {
     this.app = app;
   }
+  setPlaceholder(value) {
+    this.placeholder = value;
+  }
 }
 
 Module._load = function load(request, parent, isMain) {
@@ -29,6 +32,8 @@ const {
   BoardAppearanceModal,
   CardModal,
   CardTemplateModal,
+  CreateBoardModal,
+  VaultFolderSuggestModal,
   openMemberPickerPopover,
   closeMemberPickerPopover,
   detailsMdToHtml,
@@ -36,6 +41,7 @@ const {
   inlineAutoformatMatch,
   splitDetailSegments,
 } = require("../src/modals");
+const { buildChecklistsField } = require("../src/modals/card-checklist-field");
 const { createEmbeddedMarkdownEditor } = require("../src/editor/embedded-editor");
 
 /**
@@ -359,6 +365,7 @@ function makePopoverMockDom() {
       value: "",
       type: "",
       placeholder: "",
+      dataset: {},
       attributes: {},
       style: { properties: {}, setProperty(k, v) { this.properties[k] = v; } },
       classList: {
@@ -540,6 +547,307 @@ function testCardAndTemplateModalsRenderMembersWithoutSyncDeck() {
   global.document = prevDoc;
 }
 
+function testCreateBoardModalAdvancedFolderAndPreview() {
+  const prevDoc = global.document;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = makePopoverMockDom();
+  global.requestAnimationFrame = () => {};
+
+  const submitted = [];
+  const normalizeBoardsFolder = (value) => String(value || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part && part !== "." && part !== "..")
+    .join("/");
+
+  const plugin = {
+    getDefaultBoardsFolder: () => "Kanux/Boards",
+    normalizeBoardsFolder,
+  };
+  const modal = new CreateBoardModal({}, plugin, (payload) => {
+    submitted.push(payload);
+  });
+  let closed = false;
+  modal.contentEl = global.document.createElement("div");
+  modal.contentEl.addClass = (c) => modal.contentEl.classList.add(c);
+  modal.close = () => { closed = true; };
+
+  modal.onOpen();
+
+  const detailsEl = modal.contentEl.querySelector(".ot-board-advanced");
+  assert.ok(detailsEl);
+  assert.strictEqual(detailsEl.open, false);
+
+  const inputs = modal.contentEl.querySelectorAll(".ot-input");
+  const nameInput = inputs[0];
+  const folderInput = inputs[1];
+  const previewEl = modal.contentEl.querySelector(".ot-board-path-preview");
+  assert.strictEqual(folderInput.value, "Kanux/Boards");
+  assert.strictEqual(previewEl.textContent, "Path: Kanux/Boards/Board name");
+
+  nameInput.value = "Roadmap";
+  nameInput.dispatch("input");
+  assert.strictEqual(previewEl.textContent, "Path: Kanux/Boards/Roadmap");
+
+  folderInput.value = " /Projects\\AppX/ ";
+  folderInput.dispatch("input");
+  assert.strictEqual(previewEl.textContent, "Path: Projects/AppX/Roadmap");
+
+  const createBtn = modal.contentEl.querySelector(".ot-save-button");
+  nameInput.value = "   ";
+  createBtn.click();
+  assert.strictEqual(submitted.length, 0);
+  assert.strictEqual(closed, false);
+
+  nameInput.value = "Roadmap";
+  folderInput.value = "";
+  folderInput.dispatch("input");
+  assert.strictEqual(previewEl.textContent, "Path: Roadmap");
+
+  createBtn.click();
+  assert.strictEqual(closed, true);
+  assert.deepStrictEqual(submitted, [{ name: "Roadmap", parentFolder: "" }]);
+
+  const suggest = Object.create(VaultFolderSuggestModal.prototype);
+  suggest.app = {
+    vault: {
+      getAllLoadedFiles: () => [
+        { path: "/", children: [] },
+        { path: "Projects", children: [] },
+        { path: "Projects/AppX", children: [] },
+        { path: "Projects/AppX/readme.md" },
+      ],
+    },
+  };
+  assert.deepStrictEqual(suggest.getItems(), ["", "Projects", "Projects/AppX"]);
+  assert.strictEqual(suggest.getItemText(""), "Vault root");
+  assert.strictEqual(suggest.getItemText("Projects"), "Projects");
+
+  const noRootSuggest = Object.create(VaultFolderSuggestModal.prototype);
+  noRootSuggest.includeRoot = false;
+  noRootSuggest.app = suggest.app;
+  assert.deepStrictEqual(noRootSuggest.getItems(), ["Projects", "Projects/AppX"]);
+
+  global.requestAnimationFrame = prevRaf;
+  global.document = prevDoc;
+}
+
+function testChecklistSoloModeUsesFourColumnRowGrid() {
+  const prevDoc = global.document;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = makePopoverMockDom();
+  global.requestAnimationFrame = () => {};
+
+  const createMockModal = (teamModeEnabled) => ({
+    app: {},
+    plugin: {
+      isTeamModeEnabled: () => teamModeEnabled,
+      dependencyGateFor: () => ({ entries: [], pending: [], total: 0, met: 0, mode: "none" }),
+      resolveMember: (member) => member,
+      getMemberPicture: () => "",
+    },
+    card: { id: "c1" },
+    readOnly: false,
+    localChecklists: [{
+      id: "g1",
+      title: "Task",
+      color: "#f59e0b",
+      collapsed: false,
+      description: "",
+      dependencies: [],
+      items: [{ id: "i1", text: "dddd", done: false, filePath: "", assignee: null }],
+    }],
+    openChecklistDescriptions: new Set(),
+    openChecklistDependencies: new Set(),
+    openChecklistCompleted: new Set(),
+    expandedChecklistNotes: new Set(),
+    editingChecklistNotes: new Set(),
+    checklistNoteDrafts: new Map(),
+    addingChecklistId: null,
+    memberAvatar: () => global.document.createElement("span"),
+    saveNow: async () => {},
+    queueSave: () => {},
+    render: () => {},
+  });
+
+  const soloField = buildChecklistsField(createMockModal(false));
+  const soloGroup = soloField.querySelector(".ot-checklist-group");
+  const soloRow = soloField.querySelector(".ot-checklist-row");
+  assert.ok(soloGroup.classList.contains("is-solo"));
+  assert.ok(soloRow.classList.contains("is-solo"));
+  assert.strictEqual(soloRow.querySelectorAll(".ot-checklist-assignee").length, 0);
+  assert.ok(soloRow.children[2].classList.contains("ot-checklist-title"));
+  assert.ok(soloRow.children[3].classList.contains("ot-checklist-item-actions"));
+
+  const teamField = buildChecklistsField(createMockModal(true));
+  const teamGroup = teamField.querySelector(".ot-checklist-group");
+  const teamRow = teamField.querySelector(".ot-checklist-row");
+  assert.strictEqual(teamGroup.classList.contains("is-solo"), false);
+  assert.strictEqual(teamRow.classList.contains("is-solo"), false);
+  assert.strictEqual(teamRow.querySelectorAll(".ot-checklist-assignee").length, 1);
+  assert.ok(teamRow.children[3].classList.contains("ot-checklist-title"));
+
+  global.requestAnimationFrame = prevRaf;
+  global.document = prevDoc;
+}
+
+function testCreateBoardModalListTemplateSelectionAndPreview() {
+  const prevDoc = global.document;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = makePopoverMockDom();
+  global.requestAnimationFrame = () => {};
+
+  const submitted = [];
+  const plugin = {
+    data: { seedDefaultLists: true },
+    getDefaultBoardsFolder: () => "",
+    normalizeBoardsFolder: (v) => String(v || "").trim(),
+    getListTemplates: () => [
+      {
+        id: "tpl-sprint",
+        name: "Sprint",
+        lists: [
+          { title: "Backlog", color: "#94a3b8", wipLimit: 0 },
+          { title: "In Progress", color: "#3b82f6", wipLimit: 3 },
+          { title: "Done", color: "#22c55e", wipLimit: 0 },
+        ],
+      },
+    ],
+  };
+
+  const openModal = () => {
+    const modal = new CreateBoardModal({}, plugin, (payload) => submitted.push(payload));
+    modal.contentEl = global.document.createElement("div");
+    modal.contentEl.addClass = (c) => modal.contentEl.classList.add(c);
+    modal.close = () => {};
+    modal.onOpen();
+    return modal;
+  };
+
+  const modal = openModal();
+  const select = modal.contentEl.querySelector(".ot-board-template-select");
+  assert.ok(select);
+  assert.strictEqual(select.children.length, 3);
+  assert.strictEqual(select.value, "");
+  assert.deepStrictEqual(
+    modal.contentEl.querySelectorAll(".ot-board-template-chip-title").map((el) => el.textContent),
+    ["To do", "Doing", "Done"],
+  );
+
+  // Switch to saved template -> updates preview chips (including WIP badge) and submits listTemplateId.
+  select.value = "tpl:tpl-sprint";
+  select.dispatch("change");
+  assert.deepStrictEqual(
+    modal.contentEl.querySelectorAll(".ot-board-template-chip-title").map((el) => el.textContent),
+    ["Backlog", "In Progress", "Done"],
+  );
+  assert.deepStrictEqual(
+    modal.contentEl.querySelectorAll(".ot-board-template-chip-wip").map((el) => el.textContent),
+    ["/3"],
+  );
+
+  const nameInput = modal.contentEl.querySelectorAll(".ot-input")[0];
+  nameInput.value = "Q1 Sprint";
+  modal.contentEl.querySelector(".ot-save-button").click();
+  assert.deepStrictEqual(submitted, [{ name: "Q1 Sprint", parentFolder: "", listTemplateId: "tpl-sprint" }]);
+
+  // Empty board option submits emptyLists: true and shows empty preview hint.
+  const emptyModal = openModal();
+  const emptySelect = emptyModal.contentEl.querySelector(".ot-board-template-select");
+  emptySelect.value = "__empty__";
+  emptySelect.dispatch("change");
+  assert.strictEqual(emptyModal.contentEl.querySelectorAll(".ot-board-template-chip").length, 0);
+  assert.ok(emptyModal.contentEl.querySelector(".ot-board-template-empty-hint"));
+
+  emptyModal.contentEl.querySelectorAll(".ot-input")[0].value = "Blank Project";
+  emptyModal.contentEl.querySelector(".ot-save-button").click();
+  assert.deepStrictEqual(submitted[1], { name: "Blank Project", parentFolder: "", emptyLists: true });
+
+  global.requestAnimationFrame = prevRaf;
+  global.document = prevDoc;
+}
+
+function testTask6ModalsLocalizeDynamicallyInSpanish() {
+  const { setLocale } = require("../src/helpers");
+  const { DEPENDENCY_LEVELS } = require("../src/modals/dependency-level-picker");
+  const { CardDatesModal } = require("../src/modals/card-dates-modal");
+  const prevDoc = global.document;
+  const prevRaf = global.requestAnimationFrame;
+  global.document = makePopoverMockDom();
+  global.requestAnimationFrame = () => {};
+
+  try {
+    setLocale("en");
+    assert.strictEqual(DEPENDENCY_LEVELS[0].title, "Blocking");
+
+    setLocale("es");
+    assert.strictEqual(DEPENDENCY_LEVELS[0].title, "Bloqueante");
+    assert.strictEqual(DEPENDENCY_LEVELS[2].title, "Vinculada");
+
+    const suggest = new VaultFolderSuggestModal({ vault: {} }, () => {});
+    assert.strictEqual(suggest.getItemText(""), "Raíz de la bóveda");
+
+    const datesModal = new CardDatesModal({}, {
+      data: { cards: { c1: { id: "c1", startDate: "", dueDate: "" } } },
+    }, "c1");
+    datesModal.contentEl = global.document.createElement("div");
+    datesModal.contentEl.addClass = (c) => datesModal.contentEl.classList.add(c);
+    datesModal.modalEl = global.document.createElement("div");
+    datesModal.modalEl.addClass = (c) => datesModal.modalEl.classList.add(c);
+    datesModal.visibleMonth = new Date(2026, 0, 1);
+    datesModal.card = { id: "c1", startDate: "", dueDate: "" };
+    datesModal.render();
+    const monthTitle = datesModal.contentEl.querySelector(".ot-date-month-title");
+    assert.ok(monthTitle.textContent.toLowerCase().includes("enero"));
+    const saveBtn = datesModal.contentEl.querySelector(".ot-save-button");
+    assert.strictEqual(saveBtn.textContent, "Guardar");
+
+    const { DEFAULT_CHECKLIST_TITLE } = require("../src/helpers/constants");
+    assert.strictEqual(DEFAULT_CHECKLIST_TITLE, "Checklist");
+    const checklistField = buildChecklistsField({
+      app: {},
+      plugin: {
+        isTeamModeEnabled: () => false,
+        dependencyGateFor: () => ({ entries: [], pending: [], total: 0, met: 0, mode: "none" }),
+      },
+      card: { id: "c1" },
+      readOnly: false,
+      localChecklists: [{
+        id: "g1",
+        title: "Tareas",
+        color: "#f59e0b",
+        collapsed: false,
+        description: "",
+        dependencies: [],
+        items: [],
+      }],
+      openChecklistDescriptions: new Set(),
+      openChecklistDependencies: new Set(),
+      openChecklistCompleted: new Set(),
+      expandedChecklistNotes: new Set(),
+      editingChecklistNotes: new Set(),
+      checklistNoteDrafts: new Map(),
+      addingChecklistId: null,
+      saveNow: async () => {},
+      queueSave: () => {},
+      render: () => {},
+    });
+    const emptyTexts = checklistField.querySelectorAll(".ot-empty-text").map((el) => el.textContent);
+    assert.ok(emptyTexts.includes("Aún no hay dependencias"));
+    assert.ok(emptyTexts.includes("Sin elementos en la checklist"));
+    assert.strictEqual(
+      checklistField.querySelector(".ot-add-checklist").children.map((c) => c.textContent).join(""),
+      "Añadir checklist"
+    );
+  } finally {
+    setLocale("en");
+    assert.strictEqual(DEPENDENCY_LEVELS[0].title, "Blocking");
+    global.requestAnimationFrame = prevRaf;
+    global.document = prevDoc;
+  }
+}
+
 async function run() {
   testEmptyDescriptionCanStayClosed();
   testChecklistNoteDraftLifecycle();
@@ -557,6 +865,10 @@ async function run() {
   await testPendingDescriptionAttachmentsFollowSaveAndCancel();
   await testMemberPickerFiltersAndCreatesInlineMembers();
   testCardAndTemplateModalsRenderMembersWithoutSyncDeck();
+  testCreateBoardModalAdvancedFolderAndPreview();
+  testCreateBoardModalListTemplateSelectionAndPreview();
+  testChecklistSoloModeUsesFourColumnRowGrid();
+  testTask6ModalsLocalizeDynamicallyInSpanish();
   console.log("modals tests passed");
 }
 

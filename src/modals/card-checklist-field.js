@@ -11,6 +11,7 @@ const {
   iconButton,
   moveArrayEntry,
   renderIcon,
+  t,
   textButton,
   textLine,
   uid,
@@ -31,6 +32,7 @@ function buildChecklistsField(modal) {
   const groupsArea = createElement("div", "ot-checklist-groups");
   const checklistRenderers = new Map();
   const groupSections = new Map();
+  const teamMode = !modal.plugin || typeof modal.plugin.isTeamModeEnabled !== "function" || modal.plugin.isTeamModeEnabled();
   let draggedChecklistItem = null;
   let draggedChecklistGroup = null;
 
@@ -201,6 +203,7 @@ function buildChecklistsField(modal) {
   const renderGroup = (group) => {
     if (!Array.isArray(group.dependencies)) group.dependencies = [];
     const section = createElement("div", "ot-field ot-checklist-group");
+    section.classList.toggle("is-solo", !teamMode);
     groupSections.set(group.id, section);
     const groupColor = cleanColor(group.color) || LIST_COLORS[1];
     section.style.setProperty("--ot-checklist-color", groupColor);
@@ -215,7 +218,7 @@ function buildChecklistsField(modal) {
       const collapsed = !!group.collapsed;
       section.classList.toggle("is-checklist-collapsed", collapsed);
       renderIcon(collapseToggle, collapsed ? "chevron-right" : "chevron-down");
-      collapseToggle.title = collapsed ? "Expand checklist" : "Collapse checklist";
+      collapseToggle.title = collapsed ? t("modals.checklist.expand") : t("modals.checklist.collapse");
       collapseToggle.setAttribute("aria-label", collapseToggle.title);
       collapseToggle.setAttribute("aria-expanded", String(!collapsed));
     };
@@ -238,15 +241,15 @@ function buildChecklistsField(modal) {
     setIconSafe(headingIcon, "check-square", "☑");
     const name = createElement("input", "ot-checklist-name");
     name.type = "text";
-    name.value = group.title || "Checklist";
-    name.placeholder = "Checklist name";
-    name.setAttribute("aria-label", "Checklist name");
+    name.value = group.title || t("modals.checklist.defaultTitle");
+    name.placeholder = t("modals.checklist.namePlaceholder");
+    name.setAttribute("aria-label", t("modals.checklist.namePlaceholder"));
     name.addEventListener("input", () => {
       group.title = name.value;
       modal.queueSave();
     });
     name.addEventListener("blur", () => {
-      group.title = textLine(name.value) || "Checklist";
+      group.title = textLine(name.value) || t("modals.checklist.defaultTitle");
       name.value = group.title;
       modal.saveNow().catch(console.error);
     });
@@ -257,7 +260,7 @@ function buildChecklistsField(modal) {
     const hasDescription = !!textLine(group.description || "");
     const descriptionOpen = () => hasDescription || modal.openChecklistDescriptions.has(group.id);
     if (!modal.readOnly && !descriptionOpen()) {
-      const addDescription = iconButton("align-left", "Add description", () => {
+      const addDescription = iconButton("align-left", t("modals.checklist.addDescription"), () => {
         modal.openChecklistDescriptions.add(group.id);
         modal.focusChecklistDescriptionId = group.id;
         modal.render();
@@ -273,7 +276,7 @@ function buildChecklistsField(modal) {
     // header button carries the count: hidden is quiet, never silent, and a
     // gate that warns or blocks colours the count to say so from the header.
     const dependenciesOpen = () => modal.openChecklistDependencies.has(group.id);
-    const dependenciesToggle = iconButton("link", "Show dependencies", () => {
+    const dependenciesToggle = iconButton("link", t("modals.checklist.showDependencies"), () => {
       // On a folded checklist the panel has nowhere to show: unfold first and
       // make sure the click opens the panel instead of toggling it shut.
       const wasCollapsed = !!group.collapsed;
@@ -308,27 +311,32 @@ function buildChecklistsField(modal) {
 
     const colorButton = createElement("button", "ot-checklist-color");
     colorButton.type = "button";
-    colorButton.title = "Choose checklist color";
-    colorButton.setAttribute("aria-label", "Choose checklist color");
+    colorButton.title = t("modals.template.chooseChecklistColor");
+    colorButton.setAttribute("aria-label", t("modals.template.chooseChecklistColor"));
     colorButton.style.backgroundColor = groupColor;
     colorButton.addEventListener("click", () => {
-      new ListColorModal(modal.app, group.title || "Checklist", groupColor, async (color) => {
+      new ListColorModal(modal.app, group.title || t("modals.checklist.defaultTitle"), groupColor, async (color) => {
         group.color = cleanColor(color) || LIST_COLORS[1];
         modal.render();
         await modal.saveNow();
-      }, "Checklist").open();
+      }, t("modals.listColor.kindChecklist")).open();
     });
     header.append(colorButton);
 
     if (modal.localChecklists.length > 1) {
-      const removeGroup = iconButton("trash", "Delete checklist", async () => {
+      const removeGroup = iconButton("trash", t("modals.checklist.delete"), async () => {
         const items = group.items || [];
         const linkedNotes = items.filter((item) => item && item.filePath).length;
+        const groupTitle = group.title || t("modals.checklist.defaultTitle");
         const warning = linkedNotes
-          ? `Delete "${group.title || "Checklist"}" and its items? This will also move ${linkedNotes} linked Markdown ${linkedNotes === 1 ? "note" : "notes"} to the trash.`
-          : `Delete "${group.title || "Checklist"}" and its items?`;
+          ? t("modals.checklist.deleteWithNotes", {
+            title: groupTitle,
+            count: linkedNotes,
+            unit: linkedNotes === 1 ? t("modals.checklist.noteOne") : t("modals.checklist.noteMany"),
+          })
+          : t("modals.checklist.deleteConfirm", { title: groupTitle });
         if (items.length) {
-          const confirmed = await confirmAction(modal.app, "Delete checklist", warning);
+          const confirmed = await confirmAction(modal.app, t("modals.checklist.delete"), warning);
           if (!confirmed) return;
         }
         try {
@@ -344,7 +352,7 @@ function buildChecklistsField(modal) {
           await modal.saveNow();
         } catch (error) {
           console.error(error);
-          new Notice("Could not delete the linked checklist notes.");
+          new Notice(t("modals.checklist.deleteNotesFailed"));
         }
       });
       removeGroup.classList.add("ot-checklist-delete");
@@ -359,8 +367,8 @@ function buildChecklistsField(modal) {
       const input = createElement("textarea", "ot-checklist-description-input");
       input.rows = 2;
       input.value = group.description || "";
-      input.placeholder = "Add a more detailed description…";
-      input.setAttribute("aria-label", "Checklist description");
+      input.placeholder = t("modals.checklist.descriptionPlaceholder");
+      input.setAttribute("aria-label", t("modals.checklist.descriptionAria"));
       input.disabled = modal.readOnly;
       const resize = () => {
         input.style.height = "auto";
@@ -429,7 +437,7 @@ function buildChecklistsField(modal) {
     const buildCompletedSection = (doneCount, completedItemsArea) => {
       const wrap = createElement("div", "ot-checklist-completed");
       const open = completedOpen();
-      const toggle = textButton(open ? "chevron-down" : "chevron-right", `Completed (${doneCount})`, () => {
+      const toggle = textButton(open ? "chevron-down" : "chevron-right", t("modals.checklist.completedCount", { count: doneCount }), () => {
         if (completedOpen()) modal.openChecklistCompleted.delete(group.id);
         else modal.openChecklistCompleted.add(group.id);
         renderItems();
@@ -437,7 +445,7 @@ function buildChecklistsField(modal) {
         const nextToggle = list.querySelector(".ot-checklist-completed-toggle");
         if (nextToggle) nextToggle.focus();
       }, "ot-checklist-completed-toggle");
-      toggle.title = open ? "Hide completed items" : "Show completed items";
+      toggle.title = open ? t("modals.checklist.hideCompleted") : t("modals.checklist.showCompleted");
       toggle.setAttribute("aria-expanded", String(open));
       wrap.append(toggle);
       if (completedItemsArea) wrap.append(completedItemsArea);
@@ -454,7 +462,7 @@ function buildChecklistsField(modal) {
 
     const renderItems = () => {
       list.replaceChildren();
-      if (!group.items.length) list.append(createElement("span", "ot-empty-text", "No checklist items"));
+      if (!group.items.length) list.append(createElement("span", "ot-empty-text", t("modals.checklist.noItems")));
 
       // Collapsed completed rows are not even built: a checklist with dozens
       // of ticked items should not pay their Markdown wiring to stay hidden.
@@ -466,10 +474,11 @@ function buildChecklistsField(modal) {
         const itemWrap = createElement("div", "ot-checklist-item");
         itemWrap.dataset.itemId = item.id || "";
         const row = createElement("div", "ot-checklist-row");
+        row.classList.toggle("is-solo", !teamMode);
         const dragHandle = createElement("span", "ot-checklist-drag-handle");
         dragHandle.draggable = !modal.readOnly;
-        dragHandle.title = "Drag to reorder checklist item";
-        dragHandle.setAttribute("aria-label", "Drag to reorder checklist item");
+        dragHandle.title = t("modals.checklist.dragItem");
+        dragHandle.setAttribute("aria-label", t("modals.checklist.dragItem"));
         setIconSafe(dragHandle, "grip-vertical", "⋮⋮");
         dragHandle.addEventListener("dragstart", (event) => {
           if (modal.readOnly) {
@@ -480,7 +489,7 @@ function buildChecklistsField(modal) {
           itemWrap.classList.add("is-checklist-dragging");
           if (event.dataTransfer) {
             event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", item.text || "Checklist item");
+            event.dataTransfer.setData("text/plain", item.text || t("modals.checklist.itemFallback"));
           }
         });
         dragHandle.addEventListener("dragend", () => {
@@ -529,14 +538,14 @@ function buildChecklistsField(modal) {
         const input = createElement("textarea", "ot-checklist-title");
         input.rows = 1;
         input.value = item.text || "";
-        input.setAttribute("aria-label", "Checklist item");
+        input.setAttribute("aria-label", t("modals.checklist.itemFallback"));
         const resizeTitle = () => {
           input.style.height = "auto";
           input.style.height = `${input.scrollHeight}px`;
         };
         requestAnimationFrame(resizeTitle);
         const actions = createElement("div", "ot-checklist-item-actions");
-        const createNoteButton = !item.filePath ? iconButton("file-plus", "Create Markdown note", async () => {
+        const createNoteButton = !item.filePath ? iconButton("file-plus", t("modals.checklist.createNote"), async () => {
           createNoteButton.disabled = true;
           try {
             const file = await modal.plugin.ensureChecklistItemFile(modal.card, item);
@@ -546,7 +555,7 @@ function buildChecklistsField(modal) {
             modal.render();
           } catch (error) {
             console.error(error);
-            new Notice("Could not create the checklist item note.");
+            new Notice(t("modals.checklist.createNoteFailed"));
             createNoteButton.disabled = false;
           }
         }) : null;
@@ -561,7 +570,7 @@ function buildChecklistsField(modal) {
 
         const showNoteBody = async () => {
           const renderVersion = ++noteRenderVersion;
-          noteContent.replaceChildren(createElement("span", "ot-checklist-note-status", "Loading Markdown description..."));
+          noteContent.replaceChildren(createElement("span", "ot-checklist-note-status", t("modals.checklist.loadingNote")));
           try {
             const file = modal.plugin.resolveChecklistItemFile(modal.card, item);
             if (!file) throw new Error("Checklist item note not found");
@@ -571,7 +580,7 @@ function buildChecklistsField(modal) {
             const draft = modal.checklistNoteDrafts.get(file.path);
             const editing = modal.editingChecklistNotes.has(file.path);
             const noteActions = createElement("div", "ot-checklist-note-actions");
-            const editButton = createElement("button", "", "Edit");
+            const editButton = createElement("button", "", t("modals.details.edit"));
             editButton.type = "button";
             editButton.disabled = modal.readOnly;
             addButtonIcon(editButton, "pencil");
@@ -584,7 +593,7 @@ function buildChecklistsField(modal) {
             noteContent.replaceChildren();
             if (!editing) {
               const preview = createElement("div", "ot-markdown-preview ot-checklist-note-preview markdown-rendered");
-              if (!body) preview.append(createElement("span", "ot-checklist-note-status", "This note has no description."));
+              if (!body) preview.append(createElement("span", "ot-checklist-note-status", t("modals.checklist.noNoteDescription")));
               else {
                 await MarkdownRenderer.render(modal.app, body, preview, file.path, this);
                 if (renderVersion !== noteRenderVersion || !noteContent.isConnected) return;
@@ -603,8 +612,8 @@ function buildChecklistsField(modal) {
             const noteEditor = modal.renderDetailsField({
               noteMode: true,
               sheetKey: file.path,
-              title: "Checklist item note",
-              placeholder: "Write details for this checklist item...",
+              title: t("modals.checklist.noteTitle"),
+              placeholder: t("modals.checklist.notePlaceholder"),
               markdown: draft !== undefined ? draft : body,
               savedMarkdown: body,
               onDraftChange: (nextDraft) => modal.updateChecklistNoteDraft(file.path, nextDraft),
@@ -612,7 +621,7 @@ function buildChecklistsField(modal) {
                 try {
                   await modal.persistChecklistNote(file.path, markdown);
                 } catch (error) {
-                  new Notice("Could not save the Markdown description.");
+                  new Notice(t("modals.checklist.saveNoteFailed"));
                   throw error;
                 }
                 modal.finishChecklistNoteEdit(file.path);
@@ -624,7 +633,7 @@ function buildChecklistsField(modal) {
           } catch (error) {
             console.error(error);
             if (renderVersion !== noteRenderVersion || !modal.expandedChecklistNotes.has(noteKey) || !noteContent.isConnected) return;
-            noteContent.replaceChildren(createElement("span", "ot-checklist-note-status is-error", "Could not read the Markdown description."));
+            noteContent.replaceChildren(createElement("span", "ot-checklist-note-status is-error", t("modals.checklist.readNoteFailed")));
           }
         };
 
@@ -636,17 +645,17 @@ function buildChecklistsField(modal) {
             notePanel.hidden = !expanded;
             noteToggle.classList.toggle("is-expanded", expanded);
             noteToggle.setAttribute("aria-expanded", String(expanded));
-            noteToggle.title = expanded ? "Hide Markdown description" : "Show Markdown description";
+            noteToggle.title = expanded ? t("modals.checklist.hideNote") : t("modals.checklist.showNote");
             setIcon(noteToggle.querySelector(".ot-checklist-note-chevron"), expanded ? "chevron-up" : "chevron-down");
             if (expanded) showNoteBody();
           }, "ot-checklist-note-toggle ot-checklist-note-action");
-          noteToggle.title = "Show Markdown description";
+          noteToggle.title = t("modals.checklist.showNote");
           noteToggle.setAttribute("aria-expanded", "false");
           const chevron = createElement("span", "ot-checklist-note-chevron");
           setIcon(chevron, "chevron-down");
           noteToggle.append(chevron);
 
-          const openNoteButton = iconButton("file-text", "Open Markdown note", async () => {
+          const openNoteButton = iconButton("file-text", t("modals.checklist.openNote"), async () => {
             openNoteButton.disabled = true;
             try {
               const file = modal.plugin.resolveChecklistItemFile(modal.card, item);
@@ -655,7 +664,7 @@ function buildChecklistsField(modal) {
               modal.close();
             } catch (error) {
               console.error(error);
-              new Notice("Could not open the checklist item note.");
+              new Notice(t("modals.checklist.openNoteFailed"));
               openNoteButton.disabled = false;
             }
           });
@@ -667,12 +676,12 @@ function buildChecklistsField(modal) {
           noteContent = createElement("div", "ot-checklist-note-content");
           notePanel.append(noteContent);
         }
-        const remove = iconButton("x", "Remove item", async () => {
+        const remove = iconButton("x", t("modals.template.removeItem"), async () => {
           if (item.filePath) {
             const confirmed = await confirmAction(
               modal.app,
-              "Remove checklist item",
-              `Remove "${item.text || "Checklist item"}"? Its linked Markdown note will also be moved to the trash.`,
+              t("modals.checklist.removeItemTitle"),
+              t("modals.checklist.removeItemMessage", { text: item.text || t("modals.checklist.itemFallback") }),
             );
             if (!confirmed) return;
           }
@@ -688,7 +697,7 @@ function buildChecklistsField(modal) {
             await modal.saveNow();
           } catch (error) {
             console.error(error);
-            new Notice("Could not delete the linked checklist note.");
+            new Notice(t("modals.checklist.deleteNoteFailed"));
           }
         });
         remove.addEventListener("click", (event) => event.stopPropagation());
@@ -731,34 +740,37 @@ function buildChecklistsField(modal) {
           modal.saveNow().catch(console.error);
         });
 
-        const assigneeBtn = createElement("button", "ot-checklist-assignee");
-        assigneeBtn.type = "button";
-        const paintAssignee = () => {
-          assigneeBtn.replaceChildren();
-          const a = item.assignee;
-          if (a && (a.email || a.name)) {
-            const resolved = modal.plugin && typeof modal.plugin.resolveMember === "function"
-              ? (modal.plugin.resolveMember(a) || a)
-              : a;
-            assigneeBtn.classList.add("is-assigned");
-            assigneeBtn.title = resolved.name || resolved.email;
-            assigneeBtn.append(modal.memberAvatar(resolved));
-          } else {
-            assigneeBtn.classList.remove("is-assigned");
-            assigneeBtn.title = "Assign member";
-            assigneeBtn.append(createElement("span", "ot-checklist-assignee-empty"));
-          }
-        };
-        paintAssignee();
-        assigneeBtn.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          modal.showChecklistMemberMenu(event, item, paintAssignee);
-        });
+        let assigneeBtn = null;
+        if (teamMode) {
+          assigneeBtn = createElement("button", "ot-checklist-assignee");
+          assigneeBtn.type = "button";
+          const paintAssignee = () => {
+            assigneeBtn.replaceChildren();
+            const a = item.assignee;
+            if (a && (a.email || a.name)) {
+              const resolved = modal.plugin && typeof modal.plugin.resolveMember === "function"
+                ? (modal.plugin.resolveMember(a) || a)
+                : a;
+              assigneeBtn.classList.add("is-assigned");
+              assigneeBtn.title = resolved.name || resolved.email;
+              assigneeBtn.append(modal.memberAvatar(resolved));
+            } else {
+              assigneeBtn.classList.remove("is-assigned");
+              assigneeBtn.title = t("modals.card.assignMember");
+              assigneeBtn.append(createElement("span", "ot-checklist-assignee-empty"));
+            }
+          };
+          paintAssignee();
+          assigneeBtn.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            modal.showChecklistMemberMenu(event, item, paintAssignee);
+          });
+        }
 
         if (createNoteButton) actions.append(createNoteButton);
         actions.append(remove);
-        row.append(dragHandle, assigneeBtn, checkbox, input, actions);
+        row.append(dragHandle, ...(assigneeBtn ? [assigneeBtn] : []), checkbox, input, actions);
         itemWrap.append(row);
         if (notePanel) {
           itemWrap.append(notePanel);
@@ -766,7 +778,7 @@ function buildChecklistsField(modal) {
             notePanel.hidden = false;
             noteToggle.classList.add("is-expanded");
             noteToggle.setAttribute("aria-expanded", "true");
-            noteToggle.title = "Hide Markdown description";
+            noteToggle.title = t("modals.checklist.hideNote");
             setIcon(noteToggle.querySelector(".ot-checklist-note-chevron"), "chevron-up");
             showNoteBody();
           }
@@ -787,7 +799,7 @@ function buildChecklistsField(modal) {
     const renderAddArea = () => {
       addArea.replaceChildren();
       if (modal.addingChecklistId !== group.id) {
-        addArea.append(textButton("plus", "Add item", () => {
+        addArea.append(textButton("plus", t("modals.template.addItem"), () => {
           modal.addingChecklistId = group.id;
           renderAddArea();
         }));
@@ -797,10 +809,10 @@ function buildChecklistsField(modal) {
       const addForm = createElement("form", "ot-checklist-add-form");
       const addInput = createElement("input", "ot-input");
       addInput.type = "text";
-      addInput.placeholder = "Checklist item";
-      const addButton = createElement("button", "mod-cta", "Add");
+      addInput.placeholder = t("modals.checklist.itemFallback");
+      const addButton = createElement("button", "mod-cta", t("modals.checklist.add"));
       addButtonIcon(addButton, "plus");
-      const cancel = iconButton("x", "Cancel", () => {
+      const cancel = iconButton("x", t("modals.common.cancel"), () => {
         modal.addingChecklistId = null;
         renderAddArea();
       });
@@ -837,8 +849,8 @@ function buildChecklistsField(modal) {
 
   modal.localChecklists.forEach((group) => groupsArea.append(renderGroup(group)));
   field.append(groupsArea);
-  const addChecklist = textButton("plus", "Add checklist", () => {
-    new TextPromptModal(modal.app, "Add checklist", "Checklist name", "", (title) => {
+  const addChecklist = textButton("plus", t("modals.template.addChecklist"), () => {
+    new TextPromptModal(modal.app, t("modals.template.addChecklist"), t("modals.checklist.namePlaceholder"), "", (title) => {
       const color = LIST_COLORS[modal.localChecklists.length % LIST_COLORS.length] || LIST_COLORS[1];
       modal.localChecklists.push({ id: uid("checklist"), title, color, dependencies: [], items: [] });
       modal.render();
@@ -852,9 +864,11 @@ function buildChecklistsField(modal) {
 // What the header button offers, so a collapsed panel still says how much is
 // behind it instead of only that something might be.
 function dependenciesToggleLabel(open, total) {
-  if (open) return "Hide dependencies";
-  if (!total) return "Show dependencies";
-  return `Show ${total} ${total === 1 ? "dependency" : "dependencies"}`;
+  if (open) return t("modals.checklist.hideDependencies");
+  if (!total) return t("modals.checklist.showDependencies");
+  return total === 1
+    ? t("modals.checklist.showDependenciesOne")
+    : t("modals.checklist.showDependenciesMany", { count: total });
 }
 
 module.exports = {

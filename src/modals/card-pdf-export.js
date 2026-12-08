@@ -6,6 +6,7 @@ const {
   cleanColor,
   dateRangeLabel,
   imageSizeFromMarkup,
+  t,
 } = require("../helpers");
 const { escapeDetailsHtml, detailsMdToHtml, splitDetailSegments } = require("./details-markdown");
 
@@ -21,7 +22,7 @@ async function exportCardToPdf(modal) {
     try { remote = window.require && window.require("electron").remote; } catch (error) { remote = null; }
   }
   if (!remote || !remote.BrowserWindow) {
-    new Notice("PDF export needs the Obsidian desktop app.");
+    new Notice(t("pdf.desktopOnly"));
     return;
   }
   try {
@@ -82,33 +83,33 @@ async function exportCardToPdf(modal) {
     const labelsHtml = (modal.localLabels || [])
       .map((label) => `<span class="pill" style="background:${esc(label.color || DEFAULT_LABEL_COLOR)}">${esc(label.name)}</span>`)
       .join("");
-    const membersText = (modal.localAssignees || [])
-      .map((a) => a.name || a.email)
-      .filter(Boolean)
-      .join(", ");
+    const teamMode = !modal.plugin || typeof modal.plugin.isTeamModeEnabled !== "function" || modal.plugin.isTeamModeEnabled();
+    const membersText = teamMode
+      ? (modal.localAssignees || []).map((a) => a.name || a.email).filter(Boolean).join(", ")
+      : "";
     const datesText = dateRangeLabel(card.startDate, card.dueDate) || "";
     const checklistHtml = (modal.localChecklists || [])
       .map((group) => {
         const stats = checklistStats(group.items);
         const items = (group.items || [])
-          .map((item) => `<div class="chk"><span class="box">${item.done ? "☑" : "☐"}</span><span class="${item.done ? "done" : ""}">${esc(item.text || "")}</span>${item.assignee && (item.assignee.name || item.assignee.email) ? `<span class="who"> — ${esc(item.assignee.name || item.assignee.email)}</span>` : ""}</div>`)
+          .map((item) => `<div class="chk"><span class="box">${item.done ? "☑" : "☐"}</span><span class="${item.done ? "done" : ""}">${esc(item.text || "")}</span>${teamMode && item.assignee && (item.assignee.name || item.assignee.email) ? `<span class="who"> — ${esc(item.assignee.name || item.assignee.email)}</span>` : ""}</div>`)
           .join("");
         const color = cleanColor(group.color) || LIST_COLORS[1];
         const description = String(group.description || "").trim();
         const descriptionHtml = description
           ? `<div class="checklist-desc">${esc(description).replace(/\n/g, "<br>")}</div>`
           : "";
-        return `<div class="checklist-group" style="border-left:3px solid ${esc(color)};padding-left:10px"><h3 style="color:${esc(color)}">${esc(group.title || "Checklist")}</h3>${descriptionHtml}<div class="checklist-progress">${stats.percent}% · ${stats.done}/${stats.total}</div>${items}</div>`;
+        return `<div class="checklist-group" style="border-left:3px solid ${esc(color)};padding-left:10px"><h3 style="color:${esc(color)}">${esc(group.title || t("modals.listColor.kindChecklist"))}</h3>${descriptionHtml}<div class="checklist-progress">${stats.percent}% · ${stats.done}/${stats.total}</div>${items}</div>`;
       })
       .join("");
     const metaBits = [
       board ? esc(board.name) : "",
       list ? esc(list.title) : "",
-      card.completed ? "Completed" : "",
+      card.completed ? t("pdf.completed") : "",
       datesText ? esc(datesText) : "",
     ].filter(Boolean).join(" • ");
 
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(modal.localTitle || "Card")}</title><style>
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(modal.localTitle || t("core.cardFallback"))}</title><style>
       body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2328; margin: 42px; line-height: 1.5; }
       h1 { font-size: 24px; margin: 0 0 6px; }
       .meta { color: #667085; font-size: 13px; margin-bottom: 12px; }
@@ -131,15 +132,16 @@ async function exportCardToPdf(modal) {
       ul, ol { padding-left: 22px; }
       p { margin: 0 0 0.6em; }
     </style></head><body>
-      <h1>${esc(modal.localTitle || "Card")}</h1>
+      <h1>${esc(modal.localTitle || t("core.cardFallback"))}</h1>
       ${metaBits ? `<div class="meta">${metaBits}</div>` : ""}
       ${labelsHtml ? `<div>${labelsHtml}</div>` : ""}
-      ${membersText ? `<div class="meta" style="margin-top:8px">Members: ${esc(membersText)}</div>` : ""}
-      ${descriptionParts.length ? `<div class="section"><h2>Description</h2>${descriptionParts.join("")}</div>` : ""}
-      ${checklistHtml ? `<div class="section"><h2>Checklist</h2>${checklistHtml}</div>` : ""}
+      ${membersText ? `<div class="meta" style="margin-top:8px">${esc(t("pdf.members", { members: membersText }))}</div>` : ""}
+      ${descriptionParts.length ? `<div class="section"><h2>${esc(t("pdf.description"))}</h2>${descriptionParts.join("")}</div>` : ""}
+      ${checklistHtml ? `<div class="section"><h2>${esc(t("pdf.checklist"))}</h2>${checklistHtml}</div>` : ""}
     </body></html>`;
 
-    const baseName = String(modal.localTitle || "card").replace(/[\\/:*?"<>|]/g, "-").trim() || "card";
+    const fallbackStem = t("pdf.cardFileFallback");
+    const baseName = String(modal.localTitle || fallbackStem).replace(/[\\/:*?"<>|]/g, "-").trim() || fallbackStem;
     let pdfPath = `${baseName}.pdf`;
     let suffix = 2;
     while (modal.app.vault.getAbstractFileByPath(pdfPath)) {
@@ -157,13 +159,13 @@ async function exportCardToPdf(modal) {
       const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: "A4" });
       const bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength);
       await modal.app.vault.createBinary(pdfPath, bytes);
-      new Notice(`PDF saved to ${pdfPath}.`);
+      new Notice(t("pdf.savedNotice", { path: pdfPath }));
     } finally {
       win.destroy();
     }
   } catch (error) {
     console.error(error);
-    new Notice("Could not export the PDF.");
+    new Notice(t("pdf.exportFailedNotice"));
   }
 }
 

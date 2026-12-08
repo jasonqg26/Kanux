@@ -3,6 +3,30 @@ const Module = require("module");
 
 const originalLoad = Module._load;
 class ObsidianBase {}
+class MockMenu {
+  constructor() {
+    this.items = [];
+    this.shownAt = null;
+  }
+  addItem(fn) {
+    const item = {
+      setTitle(title) { this.title = title; return this; },
+      setIcon(icon) { this.icon = icon; return this; },
+      onClick(cb) { this.cb = cb; return this; },
+    };
+    fn(item);
+    this.items.push(item);
+    MockMenu.last = this;
+  }
+  showAtMouseEvent(event) {
+    this.shownAt = { type: "mouse", x: event.clientX, y: event.clientY };
+    MockMenu.last = this;
+  }
+  showAtPosition(pos) {
+    this.shownAt = { type: "position", x: pos.x, y: pos.y };
+    MockMenu.last = this;
+  }
+}
 
 Module._load = function load(request, parent, isMain) {
   if (request === "obsidian") {
@@ -10,11 +34,12 @@ Module._load = function load(request, parent, isMain) {
       FuzzySuggestModal: ObsidianBase,
       ItemView: ObsidianBase,
       MarkdownRenderer: {},
-      Menu: ObsidianBase,
+      Menu: MockMenu,
       Modal: ObsidianBase,
       Notice: class {},
       Setting: ObsidianBase,
       arrayBufferToBase64() {},
+      getIcon() { return null; },
       setIcon() {},
     };
   }
@@ -208,7 +233,14 @@ function makeMockDocument() {
 
 function testCardLabelsPlacementAndOverflow() {
   const oldDoc = global.document;
-  global.document = makeMockDocument();
+  const baseDoc = makeMockDocument();
+  global.document = {
+    createElement(tag) {
+      const el = baseDoc.createElement(tag);
+      el.prepend = (...items) => { el.children.unshift(...items.filter(Boolean)); };
+      return el;
+    },
+  };
 
   const view = Object.create(BoardView.prototype);
   view.plugin = {
@@ -309,7 +341,14 @@ function testApplyAppearanceClassesTogglesLabelModes() {
 
 function testMembersAndAssigneeColumnWorkWithoutSyncDeck() {
   const oldDoc = global.document;
-  global.document = makeMockDocument();
+  const baseDoc = makeMockDocument();
+  global.document = {
+    createElement(tag) {
+      const el = baseDoc.createElement(tag);
+      el.prepend = (...items) => { el.children.unshift(...items.filter(Boolean)); };
+      return el;
+    },
+  };
 
   const view = Object.create(BoardView.prototype);
   view.plugin = {
@@ -334,7 +373,220 @@ function testMembersAndAssigneeColumnWorkWithoutSyncDeck() {
   global.document = oldDoc;
 }
 
+function testSharedFilterMatchesArchivedMembersAndDates() {
+  const view = Object.create(BoardView.prototype);
+  view.tableStates = new Map();
+  const list = { id: "l1", title: "Doing", cardIds: [] };
+  const board = { id: "b1", lists: [list] };
+  const state = view.getTableState(board);
+  assert.strictEqual(state.archived, "active");
+  assert.strictEqual(state.dateFilter, "all");
+  assert.deepStrictEqual(state.memberKeys, []);
+  assert.strictEqual(view.activeFilterCount(state), 0);
+
+  const activeAlice = {
+    id: "c1",
+    title: "Fix bug",
+    labels: [],
+    assignees: [{ email: "alice", name: "Alice" }],
+    archived: false,
+    completed: false,
+    dueDate: "2020-01-01",
+    checklists: [],
+  };
+  const archivedUnassigned = {
+    id: "c2",
+    title: "Old task",
+    labels: [],
+    assignees: [],
+    archived: true,
+    completed: true,
+    dueDate: "",
+    startDate: "",
+    checklists: [],
+  };
+
+  assert.strictEqual(view.tableRowMatches({ card: activeAlice, list }, state, []), true);
+  assert.strictEqual(view.tableRowMatches({ card: archivedUnassigned, list }, state, []), false);
+
+  state.archived = "archived";
+  assert.strictEqual(view.tableRowMatches({ card: archivedUnassigned, list }, state, []), true);
+  assert.strictEqual(view.activeFilterCount(state), 1);
+
+  state.archived = "all";
+  state.memberKeys = ["__unassigned__"];
+  assert.strictEqual(view.tableRowMatches({ card: activeAlice, list }, state, []), false);
+  assert.strictEqual(view.tableRowMatches({ card: archivedUnassigned, list }, state, []), true);
+
+  state.memberKeys = ["alice"];
+  state.dateFilter = "overdue";
+  assert.strictEqual(view.tableRowMatches({ card: activeAlice, list }, state, []), true);
+  assert.strictEqual(view.activeFilterCount(state), 3);
+}
+
+function testTeamModeDisabledHidesAssigneeColumnAvatarsAndMemberFilter() {
+  const oldDoc = global.document;
+  const baseDoc = makeMockDocument();
+  global.document = {
+    createElement(tag) {
+      const el = baseDoc.createElement(tag);
+      el.prepend = (...items) => { el.children.unshift(...items.filter(Boolean)); };
+      return el;
+    },
+  };
+
+  const view = Object.create(BoardView.prototype);
+  view.tableStates = new Map();
+  view.plugin = {
+    isTeamModeEnabled: () => false,
+    resolveMember: (member) => member,
+    getMemberPicture: () => "",
+  };
+
+  assert.strictEqual(view.tableColumnDefs().some((def) => def.key === "assignee"), false);
+
+  const avatars = view.renderCardAssignees({
+    assignees: [{ email: "alice", name: "Alice", color: "#3b82f6" }],
+  });
+  assert.strictEqual(avatars.children.length, 0);
+
+  const list = { id: "l1", title: "Todo", cardIds: [] };
+  const board = { id: "b1", lists: [list] };
+  const state = view.getTableState(board);
+  state.memberKeys = ["bob"];
+  assert.strictEqual(view.activeFilterCount(state), 0);
+  assert.strictEqual(
+    view.tableRowMatches({ card: { id: "c1", title: "Task", labels: [], assignees: [], checklists: [] }, list }, state, []),
+    true
+  );
+
+  global.document = oldDoc;
+}
+
+function testBoardToolbarAndMenuExposeSaveListTemplate() {
+  const oldDoc = global.document;
+  const baseDoc = makeMockDocument();
+  global.document = {
+    createElement(tag) {
+      const el = baseDoc.createElement(tag);
+      el.prepend = (...items) => { el.children.unshift(...items.filter(Boolean)); };
+      return el;
+    },
+  };
+
+  const savedCalls = [];
+  const view = Object.create(BoardView.prototype);
+  const board = { id: "board-1", name: "Roadmap", lists: [] };
+  view.plugin = {
+    data: { boards: [board] },
+    saveBoardListsAsTemplatePrompt: (boardId) => savedCalls.push(boardId),
+    renameBoard: () => {},
+    deleteBoard: () => {},
+  };
+
+  const titleEl = view.buildBoardToolbarTitle(board, "board");
+  const menuButtons = titleEl.querySelectorAll(".ot-toolbar-board-menu");
+  assert.strictEqual(menuButtons.length, 1);
+
+  MockMenu.last = null;
+  view.showBoardMenu({
+    stopPropagation() {},
+    clientX: 0,
+    clientY: 0,
+    currentTarget: { getBoundingClientRect: () => ({ left: 42, bottom: 88 }) },
+  }, board);
+
+  assert.ok(MockMenu.last);
+  assert.deepStrictEqual(MockMenu.last.shownAt, { type: "position", x: 42, y: 92 });
+  const saveItem = MockMenu.last.items.find((item) => item.icon === "copy-plus");
+  assert.ok(saveItem);
+  saveItem.cb();
+  assert.deepStrictEqual(savedCalls, ["board-1"]);
+
+  MockMenu.last = null;
+  view.showBoardMenu({
+    stopPropagation() {},
+    clientX: 120,
+    clientY: 64,
+  }, board);
+  assert.deepStrictEqual(MockMenu.last.shownAt, { type: "mouse", x: 120, y: 64 });
+
+  global.document = oldDoc;
+}
+
+function testBoardAndTableViewsLocalizeInSpanish() {
+  const { setLocale } = require("../src/helpers");
+  const oldDoc = global.document;
+  const baseDoc = makeMockDocument();
+  global.document = {
+    createElement(tag) {
+      const el = baseDoc.createElement(tag);
+      el.prepend = (...items) => { el.children.unshift(...items.filter(Boolean)); };
+      return el;
+    },
+  };
+  const prevOption = global.Option;
+  global.Option = function Option(text, value) {
+    const el = global.document.createElement("option");
+    el.textContent = text;
+    el.value = value;
+    return el;
+  };
+
+  try {
+    setLocale("es");
+    const board = {
+      id: "board-es",
+      name: "Proyecto",
+      lists: [{ id: "l1", title: "Por hacer", color: "#94a3b8", wipLimit: 0, collapsed: false, cardIds: [] }],
+    };
+    const view = Object.create(BoardView.prototype);
+    view.tableStates = new Map();
+    view.syncBoardFilterToolbarButton = () => {};
+    view.plugin = {
+      data: { boards: [board], cards: {}, viewModes: {} },
+      isSyncDeckEnabled: () => false,
+      getSyncDeckPlugin: () => null,
+      isTeamModeEnabled: () => true,
+      getArchivedCards: () => [],
+      getVaultMembers: () => [],
+    };
+
+    const toolbar = view.buildBoardToolbar(board, "board");
+    const collectText = (el) => {
+      if (!el) return "";
+      const own = el.textContent || "";
+      return own + (el.children || []).map(collectText).join(" ");
+    };
+    const toolbarText = collectText(toolbar);
+    assert.ok(toolbarText.includes("Añadir tarjeta"));
+    assert.ok(toolbarText.includes("Añadir lista"));
+    assert.ok(toolbarText.includes("Filtros"));
+    assert.ok(toolbarText.includes("Tablero"));
+    assert.ok(toolbarText.includes("Tabla"));
+
+    assert.deepStrictEqual(
+      view.tableColumnDefs().map((def) => def.label),
+      ["Lista", "Asignado", "Fechas", "Etiquetas"]
+    );
+
+    const filterBar = view.buildBoardFilterBar(board, () => {});
+    const searchInput = filterBar.querySelectorAll(".ot-table-search-input")[0];
+    assert.ok(searchInput.placeholder.includes("Buscar tarjetas"));
+    const clearBtn = filterBar.querySelectorAll(".ot-table-clear")[0];
+    assert.strictEqual(clearBtn.textContent, "Limpiar filtros");
+  } finally {
+    setLocale("en");
+    global.Option = prevOption;
+    global.document = oldDoc;
+  }
+}
+
 testCardLabelsPlacementAndOverflow();
 testApplyAppearanceClassesTogglesLabelModes();
 testMembersAndAssigneeColumnWorkWithoutSyncDeck();
+testSharedFilterMatchesArchivedMembersAndDates();
+testTeamModeDisabledHidesAssigneeColumnAvatarsAndMemberFilter();
+testBoardToolbarAndMenuExposeSaveListTemplate();
+testBoardAndTableViewsLocalizeInSpanish();
 console.log("board view tests passed");

@@ -1,15 +1,15 @@
 const { Modal } = require("obsidian");
-const { LIST_COLORS, addButtonIcon, cleanColor, createElement } = require("../helpers");
+const { LIST_COLORS, addButtonIcon, cleanColor, createElement, t } = require("../helpers");
 const { colorSwatchGrid } = require("./modal-ui");
 
 // Color picker shared by lists and checklists.
 class ListColorModal extends Modal {
-  constructor(app, title, currentColor, onSelect, kind = "List") {
+  constructor(app, title, currentColor, onSelect, kind = "") {
     super(app);
     this.title = title;
     this.currentColor = cleanColor(currentColor) || LIST_COLORS[0];
     this.onSelect = onSelect;
-    this.kind = kind;
+    this.kind = kind || t("modals.listColor.kindList");
   }
 
   onOpen() {
@@ -18,7 +18,7 @@ class ListColorModal extends Modal {
     this.contentEl.addClass("ot-label-modal", "ot-list-color-modal");
 
     const header = createElement("div", "ot-label-modal-header");
-    header.append(createElement("h2", "", `${this.kind} color`));
+    header.append(createElement("h2", "", t("modals.listColor.title", { kind: this.kind })));
 
     const previewBand = createElement("div", "ot-label-create-preview-band");
     const preview = createElement("div", "ot-label-preview-pill", this.title || this.kind);
@@ -26,14 +26,14 @@ class ListColorModal extends Modal {
     previewBand.append(preview);
 
     const field = createElement("div", "ot-field");
-    field.append(createElement("span", "", "Choose color"));
+    field.append(createElement("span", "", t("modals.listColor.chooseColor")));
     field.append(colorSwatchGrid(LIST_COLORS, this.currentColor, async (color) => {
       await this.onSelect(color);
       this.close();
     }));
 
     const customField = createElement("label", "ot-field");
-    customField.append(createElement("span", "", "Custom color"));
+    customField.append(createElement("span", "", t("modals.listColor.customColor")));
     const custom = createElement("input", "ot-color-input");
     custom.type = "color";
     custom.value = this.currentColor;
@@ -44,8 +44,8 @@ class ListColorModal extends Modal {
     customField.append(custom);
 
     const actions = createElement("div", "ot-modal-actions");
-    const cancel = createElement("button", "", "Cancel");
-    const save = createElement("button", "mod-cta ot-save-button", "Save");
+    const cancel = createElement("button", "", t("modals.common.cancel"));
+    const save = createElement("button", "mod-cta ot-save-button", t("modals.common.save"));
     addButtonIcon(cancel, "x");
     addButtonIcon(save, "check");
     cancel.type = "button";

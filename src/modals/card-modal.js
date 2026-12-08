@@ -13,6 +13,7 @@ const {
   normalizeChecklists,
   normalizeDependencies,
   renderIcon,
+  t,
   textLine,
   uid,
 } = require("../helpers");
@@ -78,10 +79,10 @@ class CardModal extends Modal {
   }
 
   onOpen() {
-    this.contentEl.replaceChildren(createElement("div", "ot-loading", "Opening card..."));
+    this.contentEl.replaceChildren(createElement("div", "ot-loading", t("modals.card.opening")));
     this.load().catch((error) => {
       console.error(error);
-      new Notice("Could not open card.");
+      new Notice(t("modals.card.openFailedNotice"));
       this.close();
     });
   }
@@ -92,7 +93,7 @@ class CardModal extends Modal {
   async load() {
     const card = this.plugin.data.cards[this.cardId];
     if (!card) {
-      new Notice("Card not found.");
+      new Notice(t("modals.card.notFoundNotice"));
       this.close();
       return;
     }
@@ -181,7 +182,7 @@ class CardModal extends Modal {
     this.discardPendingDetailAttachments().catch(console.error);
     if (this.plugin.editingCardId === this.cardId) this.plugin.editingCardId = null;
     if (this.plugin.viewRefreshPending) this.plugin.refreshViews();
-    new Notice(`${(holder && holder.name) || "Someone"} is editing this card`);
+    new Notice(t("board.card.editingNotice", { name: (holder && holder.name) || t("board.card.someone") }));
     this.render();
   }
 
@@ -220,7 +221,7 @@ class CardModal extends Modal {
 
   renderAssigneesField() {
     const field = createElement("div", "ot-field ot-assignee-editor");
-    field.append(createElement("span", "", "Members"));
+    field.append(createElement("span", "", t("modals.card.members")));
     const row = createElement("div", "ot-assignee-row");
 
     const rebuild = () => {
@@ -232,7 +233,7 @@ class CardModal extends Modal {
         const chip = createElement("span", "ot-assignee-chip");
         const avatar = this.memberAvatar(resolved);
         const key = memberKey(resolved);
-        const remove = iconButton("x", "Remove member", () => {
+        const remove = iconButton("x", t("modals.card.removeMember"), () => {
           this.localAssignees = (this.localAssignees || []).filter((a) => memberKey(a) !== key);
           rebuild();
           this.queueSave();
@@ -241,7 +242,7 @@ class CardModal extends Modal {
         chip.append(avatar, createElement("span", "ot-assignee-name", resolved.name || resolved.email), remove);
         row.append(chip);
       });
-      const addButton = iconButton("plus", "Assign a member", (event) => this.showMemberMenu(event, rebuild));
+      const addButton = iconButton("plus", t("modals.card.assignMember"), (event) => this.showMemberMenu(event, rebuild));
       addButton.classList.add("ot-assignee-add");
       row.append(addButton);
     };
@@ -340,7 +341,7 @@ class CardModal extends Modal {
     const title = createElement("input", "ot-title-input");
     title.type = "text";
     title.value = this.localTitle;
-    title.placeholder = "Card title";
+    title.placeholder = t("modals.card.titlePlaceholder");
     title.addEventListener("input", () => {
       this.localTitle = title.value;
       this.queueSave();
@@ -355,12 +356,13 @@ class CardModal extends Modal {
     if (list) location.append(createElement("span", "ot-card-modal-location-pill", list.title));
     if (list && board) location.append(createElement("span", "ot-card-modal-location-sep", "·"));
     if (board) location.append(createElement("span", "", board.name));
-    if (!list && !board) location.append(createElement("span", "", "Kanux card"));
+    if (!list && !board) location.append(createElement("span", "", t("modals.card.kanuxCard")));
     if (card.code) header.append(this.buildCodeEyebrow(card, board));
     header.append(title, location);
 
+    const teamMode = !this.plugin || typeof this.plugin.isTeamModeEnabled !== "function" || this.plugin.isTeamModeEnabled();
     const labelsField = this.notesOnly ? null : this.renderLabelsField();
-    const assigneesField = this.notesOnly ? null : this.renderAssigneesField();
+    const assigneesField = this.notesOnly || !teamMode ? null : this.renderAssigneesField();
     const dependenciesField = this.renderDependenciesField();
     const detailsField = this.renderDetailsField();
     // Read BEFORE building the checklist field: rendering it consumes this id
@@ -370,24 +372,34 @@ class CardModal extends Modal {
     if (!this.sideSheetClaimed) this.closeSideSheet();
 
     const actions = createElement("div", "ot-modal-actions");
-    const deleteButton = createElement("button", "mod-warning", "Delete");
-    const openNote = createElement("button", "", "Open note");
+    const deleteButton = createElement("button", "mod-warning", t("modals.common.delete"));
+    const archiveButton = createElement("button", "", card.archived ? t("modals.card.unarchive") : t("modals.card.archive"));
+    const openNote = createElement("button", "", t("modals.card.openNote"));
     const exportPdf = createElement("button", "", "PDF");
-    const close = createElement("button", "mod-cta", "Close");
+    const close = createElement("button", "mod-cta", t("modals.common.close"));
     addButtonIcon(deleteButton, "trash");
+    addButtonIcon(archiveButton, card.archived ? "archive-restore" : "archive");
     addButtonIcon(openNote, "file-text");
     addButtonIcon(exportPdf, "download");
     addButtonIcon(close, "x");
 
-    [deleteButton, openNote, exportPdf, close].forEach((button) => {
+    [deleteButton, archiveButton, openNote, exportPdf, close].forEach((button) => {
       button.type = "button";
     });
 
     deleteButton.addEventListener("click", async () => {
-      const confirmed = await confirmAction(this.app, "Delete card", "Delete this card and its linked Markdown note?");
+      const confirmed = await confirmAction(this.app, t("modals.card.deleteTitle"), t("modals.card.deleteMessage"));
       if (!confirmed) return;
       await this.plugin.deleteCard(card.id);
       this.close();
+    });
+
+    archiveButton.addEventListener("click", async () => {
+      await this.saveNow();
+      const archived = await this.plugin.toggleCardArchived(card.id);
+      card.archived = archived;
+      new Notice(archived ? t("modals.card.archivedNotice") : t("modals.card.restoredNotice"));
+      this.render();
     });
 
     openNote.addEventListener("click", async () => {
@@ -404,7 +416,7 @@ class CardModal extends Modal {
       this.close();
     });
 
-    actions.append(deleteButton, openNote, exportPdf, close);
+    actions.append(deleteButton, archiveButton, openNote, exportPdf, close);
 
     const sidebarFields = [labelsField, assigneesField, dependenciesField].filter(Boolean);
     const editableFields = [...sidebarFields, detailsField, checklistField];
@@ -422,6 +434,9 @@ class CardModal extends Modal {
       body.classList.add("is-notes-only");
     }
     const children = [header, body, actions];
+    if (card.archived) {
+      children.unshift(this.buildArchivedBanner());
+    }
     if (this.readOnly) {
       this.contentEl.addClass("ot-card-readonly");
       children.unshift(this.buildLockBanner());
@@ -432,6 +447,7 @@ class CardModal extends Modal {
     if (this.readOnly) {
       title.disabled = true;
       deleteButton.disabled = true;
+      archiveButton.disabled = true;
       this.disableEditing(editableFields);
     } else if (!this.editingDetails && !checklistDescriptionFocusPending) {
       // Refocusing the title here would blur the just-opened (still empty)
@@ -440,13 +456,32 @@ class CardModal extends Modal {
     }
   }
 
+  buildArchivedBanner() {
+    const banner = createElement("div", "ot-card-archived-banner");
+    const icon = createElement("span", "ot-card-archived-banner-icon");
+    renderIcon(icon, "archive");
+    const label = createElement("span", "", t("modals.card.archivedBanner"));
+    banner.append(icon, label);
+    if (!this.readOnly) {
+      const restore = textButton("archive-restore", t("modals.card.restoreToBoard"), async () => {
+        await this.saveNow();
+        await this.plugin.toggleCardArchived(this.cardId);
+        this.card.archived = false;
+        new Notice(t("modals.card.restoredNotice"));
+        this.render();
+      });
+      banner.append(restore);
+    }
+    return banner;
+  }
+
   // Banner atop a read-only card, naming whoever currently holds the edit lock.
   buildLockBanner() {
-    const holderName = (this.lockHolder && this.lockHolder.name) || "Someone";
+    const holderName = (this.lockHolder && this.lockHolder.name) || t("board.card.someone");
     const banner = createElement("div", "ot-card-lock-banner");
     const icon = createElement("span", "ot-card-lock-banner-icon");
     renderIcon(icon, "lock");
-    banner.append(icon, createElement("span", "", `${holderName} is editing this card — read only`));
+    banner.append(icon, createElement("span", "", t("modals.card.lockBanner", { name: holderName })));
     return banner;
   }
 
@@ -488,9 +523,9 @@ class CardModal extends Modal {
 
   renderLabelsField() {
     const field = createElement("div", "ot-field ot-label-editor");
-    field.append(createElement("span", "", "Labels"));
+    field.append(createElement("span", "", t("modals.labels.title")));
     const labelsWrap = createElement("div", "ot-selected-labels");
-    const addButton = iconButton("plus", "Choose labels", () => {
+    const addButton = iconButton("plus", t("modals.template.chooseLabels"), () => {
       new LabelPickerModal(this.app, this.localGlobalLabels, this.localLabels, (labels, selectedLabels, options = {}) => {
         this.localGlobalLabels = labels;
         this.localLabels = selectedLabels;
@@ -508,7 +543,7 @@ class CardModal extends Modal {
         pill.type = "button";
         pill.textContent = label.name;
         pill.style.backgroundColor = label.color;
-        pill.title = "Remove label";
+        pill.title = t("modals.template.removeLabel");
         pill.addEventListener("click", () => {
           this.localLabels.splice(index, 1);
           renderLabels();
@@ -738,7 +773,7 @@ class CardModal extends Modal {
       details: this.localDetails.trim(),
       checklists: this.localChecklists.map((group, index) => ({
         id: group.id || uid("checklist"),
-        title: textLine(group.title) || `Checklist ${index + 1}`,
+        title: textLine(group.title) || t("modals.template.checklistDefault", { index: index + 1 }),
         color: cleanColor(group.color) || LIST_COLORS[1],
         collapsed: !!group.collapsed,
         description: String(group.description || ""),
@@ -782,7 +817,7 @@ class CardModal extends Modal {
     const saveOperation = this.savePromise.then(() => this.plugin.updateCard(card.id, patch, globalLabels, { recordUndo: options.recordUndo }));
     this.savePromise = saveOperation.catch((error) => {
         console.error(error);
-        new Notice("Could not save card.");
+        new Notice(t("modals.card.saveFailedNotice"));
       });
 
     if (options.propagateError) return saveOperation;

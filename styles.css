@@ -3851,6 +3851,10 @@ button.ot-save-button:disabled {
   background: transparent;
 }
 
+.ot-checklist-row.is-solo {
+  grid-template-columns: 18px 20px minmax(0, 1fr) auto;
+}
+
 .ot-checklist-drag-handle {
   display: inline-flex;
   align-items: center;
@@ -4130,6 +4134,10 @@ button.ot-save-button:disabled {
   background: transparent;
 }
 
+.ot-checklist-group.is-solo .ot-checklist-note-panel {
+  margin-left: 28px;
+}
+
 .ot-checklist-note-panel[hidden] {
   display: none;
 }
@@ -4221,6 +4229,10 @@ button.ot-save-button:disabled {
   padding-left: 56px;
 }
 
+.ot-checklist-group.is-solo .ot-checklist-add {
+  padding-left: 22px;
+}
+
 .ot-checklist-add .ot-text-button {
   background: transparent;
   box-shadow: none;
@@ -4228,6 +4240,10 @@ button.ot-save-button:disabled {
 
 .ot-checklist-group .ot-empty-text {
   padding: 4px 0 4px 88px;
+}
+
+.ot-checklist-group.is-solo > .ot-checklist > .ot-empty-text {
+  padding-left: 54px;
 }
 
 /* The dependency panel's own empty line: it is not a checklist item, so the
@@ -5552,4 +5568,389 @@ body.ot-col-resizing * {
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--background-modifier-border);
+}
+
+/* ---- Board Filters, Collapsible Columns, WIP Limits, Archived, Picker Modals ---- */
+.ot-board-filters {
+  padding: 0 12px 8px;
+}
+
+.ot-filter-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.ot-filter-count-badge[hidden] {
+  display: none;
+}
+
+.ot-board-filter-toggle.is-active {
+  border-color: var(--interactive-accent);
+}
+
+.ot-member-filter-unassigned {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.ot-list-collapse-toggle {
+  flex: 0 0 auto;
+}
+
+.ot-list.is-collapsed {
+  flex: 0 0 54px;
+  min-width: 54px;
+  width: 54px;
+  align-items: center;
+}
+
+.ot-list.is-collapsed .ot-list-header {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px;
+  border-bottom: none;
+  height: 100%;
+}
+
+.ot-list.is-collapsed .ot-list-header h3 {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  margin: 4px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ot-list.is-collapsed.is-collapsed-card-drop {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 28%, transparent);
+}
+
+.ot-list.is-wip-exceeded {
+  border-color: color-mix(in srgb, var(--text-error) 70%, var(--background-modifier-border));
+}
+
+.ot-list.is-wip-exceeded .ot-list-count {
+  background: color-mix(in srgb, var(--text-error) 18%, transparent);
+  color: var(--text-error);
+  border-color: color-mix(in srgb, var(--text-error) 45%, transparent);
+}
+
+.ot-card.is-archived {
+  opacity: 0.72;
+}
+
+.ot-picker-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ot-picker-modal-label {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ot-picker-modal-select,
+.ot-picker-modal-input {
+  width: 100%;
+}
+
+.ot-picker-modal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  cursor: pointer;
+}
+
+.ot-picker-modal-note {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  margin: 4px 0 12px;
+  word-break: break-word;
+}
+
+.ot-picker-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* ---- Archived cards modal and banner ---- */
+.ot-archived-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ot-archived-modal-header h3 {
+  margin: 0;
+}
+
+.ot-archived-modal-count {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.ot-archived-modal-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ot-archived-modal-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ot-archived-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.ot-archived-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.ot-archived-modal-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ot-archived-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.ot-archived-modal-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ot-archived-modal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.ot-archived-modal-meta .ot-list-color-dot {
+  margin-top: 0;
+}
+
+.ot-archived-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.ot-archived-modal-empty {
+  color: var(--text-muted);
+  text-align: center;
+  padding: 24px 8px;
+  margin: 0;
+}
+
+.ot-card-archived-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.ot-card-archived-banner-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ot-card-archived-banner .ot-text-button {
+  margin-left: auto;
+}
+
+.ot-board-advanced {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--background-secondary);
+}
+
+.ot-board-advanced-summary {
+  cursor: pointer;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.ot-board-advanced[open] .ot-board-advanced-summary {
+  color: var(--text-normal);
+  margin-bottom: 10px;
+}
+
+.ot-board-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ot-board-advanced-label {
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.ot-board-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ot-board-folder-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ot-board-folder-browse {
+  flex: 0 0 auto;
+}
+
+.ot-board-advanced-hint,
+.ot-board-path-preview {
+  margin: 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.ot-board-path-preview {
+  color: var(--text-normal);
+}
+
+.ot-board-template-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ot-board-template-select {
+  width: 100%;
+}
+
+.ot-board-template-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+}
+
+.ot-board-template-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
+}
+
+.ot-board-template-chip-wip {
+  color: var(--text-muted);
+}
+
+.ot-board-template-empty-hint {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.ot-toolbar-board-menu {
+  flex: 0 0 auto;
+}
+
+.ot-settings-list-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.ot-settings-list-template-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.ot-settings-list-template-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ot-settings-list-template-name {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.ot-settings-list-template-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
 }

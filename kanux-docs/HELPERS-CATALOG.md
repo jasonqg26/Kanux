@@ -1,14 +1,14 @@
 # Catálogo de utilidades compartidas
 
-Este documento registra las utilidades públicas que ya existen en `src/helpers.js`. Consúltalo antes de crear una función auxiliar para evitar lógica duplicada entre vistas, modales y el plugin.
+Este documento registra las utilidades públicas que expone el barrel `src/helpers.js` (implementado por dominio en `src/helpers/`). Consúltalo antes de crear una función auxiliar para evitar lógica duplicada entre vistas, modales y el plugin.
 
 ## Regla de uso y mantenimiento
 
-- Importa una utilidad existente cuando su responsabilidad coincida con la necesidad nueva.
+- Importa una utilidad existente desde `./helpers` o `../helpers` cuando su responsabilidad coincida con la necesidad nueva.
 - Extiende una utilidad solo si conserva una responsabilidad clara y el cambio es compatible con sus consumidores.
 - Mantén las transformaciones de datos puras siempre que sea posible.
-- Al agregar, renombrar o cambiar una utilidad exportada, actualiza este catálogo y `tests/helpers.test.js`.
-- Las funciones internas no exportadas son detalles de implementación de `helpers.js`; no deben copiarse en otros módulos.
+- Al agregar, renombrar o cambiar una utilidad exportada, actualiza el submódulo correspondiente en `src/helpers/`, re-expórtala en `src/helpers.js`, y actualiza este catálogo y `tests/helpers.test.js`.
+- Las funciones internas no exportadas son detalles de implementación de cada submódulo en `src/helpers/`; no deben copiarse en otros módulos.
 
 ## Constantes y datos iniciales
 
@@ -28,12 +28,23 @@ Este documento registra las utilidades públicas que ya existen en `src/helpers.
 - `DEPENDENCY_BLOCK_MODES`: los tres niveles ordenados; su índice es la comparación que usa `dependencyGate`. Su presentación (nombre, icono y descripción) vive en `src/modals/dependency-level-picker.js`.
 - `DEPENDENCY_STATUS_DONE`, `DEPENDENCY_STATUS_PENDING` y `DEPENDENCY_STATUS_MISSING`: estado de una dependencia según la card a la que apunta.
 
+## Internacionalización (`i18n`)
+
+- `SUPPORTED_LANGUAGES` y `LOCALE_DICTIONARIES`: códigos de idioma admitidos en ajustes (`"auto"`, `"en"`, `"es"`) y diccionarios completos por clave semántica (`src/i18n/en.js`, `src/i18n/es.js`).
+- `normalizeLanguageSetting(value)`: valida el ajuste persistido en `data.json` (`"auto"` si el valor no es reconocido).
+- `normalizeLocaleCode(raw)`: reduce un código de locale (`"es"`, `"es-MX"`, `"en-US"`, etc.) al idioma efectivo (`"en"` o `"es"`).
+- `detectObsidianLocale(obsidianGetLanguage)`: detecta de forma determinista el idioma configurado en Obsidian (`obsidian.getLanguage()`, `localStorage.getItem("language")`, `moment.locale()`, con respaldo `"en"` en pruebas y entornos sin ventana).
+- `resolveLocale(setting, detectedLocale)`: obtiene el idioma efectivo combinando el ajuste del usuario y el idioma detectado.
+- `setLocale(locale)` y `getLocale()`: actualizan y consultan el idioma activo de la interfaz en tiempo de ejecución.
+- `t(key, params)`: devuelve la cadena localizada para `key` en el idioma activo (con respaldo a inglés y a la propia clave) interpolando marcadores `{token}` (incluyendo `0` y `""`).
+
 ## Valores, texto e identidad
 
 - `clone(value)`: crea una copia profunda de datos serializables como JSON.
 - `uid(prefix)`: genera un identificador temporal con un prefijo legible.
 - `textLine(value)`: convierte un valor en una sola línea de texto limpia.
 - `parseBoolean(value)`: interpreta los valores booleanos admitidos en Markdown.
+- `cleanWipLimit(value)`: valida un límite WIP entero positivo (`0` si no hay límite).
 - `cardFileBaseName(value)`: convierte un título en un nombre de archivo seguro y legible.
 
 ## Fechas
@@ -45,6 +56,7 @@ Este documento registra las utilidades públicas que ya existen en `src/helpers.
 - `shortDateLabel(value)`: crea la etiqueta corta localizada usada en las tarjetas.
 - `fieldDateLabel(value)`: crea la etiqueta `DD.MM.YYYY` usada en campos de fecha.
 - `dateRangeLabel(startDate, dueDate)`: resume una fecha o un intervalo para la interfaz.
+- `matchesDateFilter(card, filter, todayIso)`: evalúa si una tarjeta cumple el filtro temporal (`all`, `overdue`, `today`, `week`, `no-date`).
 
 ## Colores, etiquetas y miembros
 
@@ -84,8 +96,8 @@ Este documento registra las utilidades públicas que ya existen en `src/helpers.
 
 - `getSection(markdown, heading, boundaries)`: obtiene el cuerpo de una sección H2 respetando bloques de código.
 - `getSectionAny(markdown, headings)`: obtiene la primera sección disponible entre varios nombres compatibles.
-- `parseCardMarkdown(markdown)`: convierte una nota Markdown de tarjeta en los campos usados en memoria.
-- `encodeListMeta(lists, deleted)` y `decodeListMeta(markdown)`: serializan y recuperan la estructura de listas guardada en el índice del board.
+- `parseCardMarkdown(markdown)`: convierte una nota Markdown de tarjeta en los campos usados en memoria (incluyendo `archived`).
+- `encodeListMeta(lists, deleted)` y `decodeListMeta(markdown)`: serializan y recuperan la estructura de listas guardada en el índice del board (incluyendo `wipLimit` opcional en `w`).
 
 ## Checklists
 
@@ -143,4 +155,4 @@ const dueDate = cleanDate(rawDueDate);
 const progress = checklistStats(card.checklists);
 ```
 
-Si una necesidad no aparece aquí, revisa primero las funciones privadas de `src/helpers.js`. Puede ser más limpio promover una de ellas con pruebas que implementar otra versión en un módulo diferente.
+Si una necesidad no aparece aquí, revisa primero las funciones privadas en los submódulos de `src/helpers/` (`constants.js`, `dates-values.js`, `labels.js`, `members.js`, `dependencies.js`, `numbering.js`, `dom.js`, `checklists.js` y `markdown.js`). Puede ser más limpio promover una de ellas con pruebas que implementar otra versión en un módulo diferente.

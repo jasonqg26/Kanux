@@ -3,11 +3,9 @@ const { Modal } = require("obsidian");
 // The board's card templates, listed so they can be read, edited and removed.
 // Making a card from a template belongs to the board (the Add card menu, the
 // list menus); what has no home there is managing the templates themselves.
-const { addButtonIcon, cardCodeChip, createElement, formatCardCode, iconButton } = require("../helpers");
+const { addButtonIcon, cardCodeChip, createElement, formatCardCode, iconButton, t } = require("../helpers");
 const { CardTemplateModal } = require("./card-template-modal");
 const { fillMiniCard } = require("./modal-ui");
-
-const EMPTY_HINT = "No templates yet. A template holds the title, labels, description and checklists that a repeated kind of card starts from.";
 
 class CardTemplateLibraryModal extends Modal {
   constructor(app, plugin, board) {
@@ -40,11 +38,11 @@ class CardTemplateLibraryModal extends Modal {
 
   render() {
     const header = createElement("div", "ot-template-library-header");
-    header.append(createElement("h2", "", "Card templates"));
+    header.append(createElement("h2", "", t("modals.templateLib.title")));
 
     const body = createElement("div", "ot-template-library-body");
     if (this.templates.length) this.templates.forEach((template) => body.append(this.buildRow(template)));
-    else if (this.loaded) body.append(createElement("p", "ot-template-library-empty", EMPTY_HINT));
+    else if (this.loaded) body.append(createElement("p", "ot-template-library-empty", t("modals.templateLib.emptyHint")));
 
     this.contentEl.replaceChildren(header, body, this.buildActions());
   }
@@ -59,7 +57,7 @@ class CardTemplateLibraryModal extends Modal {
     const list = this.plugin.findList(template.listId, this.board);
     const open = createElement("button", "");
     open.type = "button";
-    open.title = "Open the template note";
+    open.title = t("modals.templateLib.openNote");
     // The same surface a card wears elsewhere: a template is read as the card
     // it will become, destination list and next code included — that code is
     // the number the next card actually gets, so it is worth seeing here.
@@ -74,13 +72,13 @@ class CardTemplateLibraryModal extends Modal {
       this.plugin.openCardTemplate(template).catch(console.error);
     });
 
-    const remove = iconButton("trash-2", "Delete template", () => this.remove(template).catch(console.error));
+    const remove = iconButton("trash-2", t("modals.templateLib.delete"), () => this.remove(template).catch(console.error));
     remove.classList.add("ot-template-delete");
 
     // The counter is the one thing about a template you change without editing
     // it, so it gets an action of its own rather than a trip through the note.
     if (code) {
-      const restart = iconButton("rotate-ccw", `Restart numbering — next is ${code}`, () => this.restart(template).catch(console.error));
+      const restart = iconButton("rotate-ccw", t("modals.templateLib.restartNumbering", { code }), () => this.restart(template).catch(console.error));
       row.append(open, restart, remove);
     } else {
       row.append(open, remove);
@@ -98,8 +96,8 @@ class CardTemplateLibraryModal extends Modal {
 
   buildActions() {
     const actions = createElement("div", "ot-modal-actions");
-    const close = createElement("button", "", "Close");
-    const create = createElement("button", "mod-cta", "New template");
+    const close = createElement("button", "", t("modals.common.close"));
+    const create = createElement("button", "mod-cta", t("modals.templateLib.newTemplate"));
     close.type = "button";
     create.type = "button";
     addButtonIcon(close, "x");

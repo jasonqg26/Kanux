@@ -348,6 +348,17 @@ const memberMethods = {
   normalizeMemberColor(value, seed) {
     return cleanColor(value) || normalizeMember({ email: seed, name: seed }).color;
   },
+
+  isTeamModeEnabled() {
+    return !(this.data && this.data.teamModeEnabled === false);
+  },
+
+  async setTeamModeEnabled(enabled) {
+    if (!this.data) this.data = {};
+    this.data.teamModeEnabled = !!enabled;
+    await this.saveData(this.data);
+    this.refreshViews();
+  },
 };
 
 module.exports = { memberMethods, normalizeMembersFilePath, normalizeStoredMembers };

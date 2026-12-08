@@ -1,7 +1,7 @@
 // Live board presence (SyncDeck cursors) and the card-lock badge overlay.
 // The transport stays plain HTTP polling; smoothness comes from client-side
 // interpolation rather than a faster/heavier network loop.
-const { createElement } = require("../helpers");
+const { createElement, t } = require("../helpers");
 
 const PRESENCE_SEND_INTERVAL_MS = 110; // min gap between outbound position posts while moving
 const PRESENCE_POLL_ACTIVE_MS = 260; // GET poll while other cursors are on the board
@@ -263,7 +263,7 @@ const presenceMethods = {
       entry.color = color;
       entry.el.style.setProperty("--ot-presence-color", color);
     }
-    const name = user.name || user.email || "User";
+    const name = user.name || user.email || t("board.presence.userFallback");
     if (name !== entry.name) {
       entry.name = name;
       entry.nameTextEl.textContent = name;

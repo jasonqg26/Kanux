@@ -7,6 +7,7 @@ const {
   createElement,
   iconButton,
   labelKey,
+  t,
   textButton,
   textLine,
 } = require("../helpers");
@@ -121,18 +122,18 @@ class LabelPickerModal extends Modal {
     }
 
     const header = createElement("div", "ot-label-modal-header");
-    header.append(createElement("h2", "", "Labels"));
+    header.append(createElement("h2", "", t("modals.labels.title")));
 
     const search = createElement("input", "ot-label-search");
     search.type = "text";
-    search.placeholder = "Search labels";
+    search.placeholder = t("modals.labels.searchPlaceholder");
     search.value = this.query;
     search.addEventListener("input", () => {
       this.query = search.value;
       renderList();
     });
 
-    const labelTitle = createElement("h3", "ot-label-modal-subtitle", "Labels");
+    const labelTitle = createElement("h3", "ot-label-modal-subtitle", t("modals.labels.title"));
     const list = createElement("div", "ot-label-picker-list");
     const createArea = createElement("div", "ot-label-create-area");
 
@@ -152,7 +153,7 @@ class LabelPickerModal extends Modal {
           labelButton.type = "button";
           labelButton.style.backgroundColor = label.color || DEFAULT_LABEL_COLOR;
 
-          const edit = iconButton("pencil", "Edit label", (event) => {
+          const edit = iconButton("pencil", t("modals.labels.editLabel"), (event) => {
             event.stopPropagation();
             this.editLabel(label);
           });
@@ -167,7 +168,7 @@ class LabelPickerModal extends Modal {
     const renderCreateArea = () => {
       createArea.replaceChildren();
 
-      const create = createElement("button", "ot-label-create-button", "Create new label");
+      const create = createElement("button", "ot-label-create-button", t("modals.labels.createButton"));
       addButtonIcon(create, "plus");
       create.type = "button";
       create.addEventListener("click", () => {
@@ -188,48 +189,48 @@ class LabelPickerModal extends Modal {
 
   renderCreateScreen() {
     const header = createElement("div", "ot-label-modal-header");
-    const back = iconButton("arrow-left", "Back", () => {
+    const back = iconButton("arrow-left", t("modals.common.back"), () => {
       this.creating = false;
       this.editingKey = null;
       this.render();
     });
     back.classList.add("ot-label-back");
-    header.append(back, createElement("h2", "", this.editingKey ? "Edit label" : "Create label"));
+    header.append(back, createElement("h2", "", this.editingKey ? t("modals.labels.editLabel") : t("modals.labels.createTitle")));
 
     const previewBand = createElement("div", "ot-label-create-preview-band");
-    const preview = createElement("div", "ot-label-preview-pill", this.createName || "Label preview");
+    const preview = createElement("div", "ot-label-preview-pill", this.createName || t("modals.labels.previewPlaceholder"));
     preview.style.backgroundColor = this.createColor;
     previewBand.append(preview);
 
     const form = createElement("form", "ot-label-create-screen");
     const titleField = createElement("label", "ot-field");
-    titleField.append(createElement("span", "", "Title"));
+    titleField.append(createElement("span", "", t("modals.labels.fieldTitle")));
     const title = createElement("input", "ot-label-create-title");
     title.type = "text";
     title.value = this.createName;
-    title.placeholder = "Label name";
+    title.placeholder = t("modals.labels.namePlaceholder");
     titleField.append(title);
 
     const colorField = createElement("div", "ot-field");
-    colorField.append(createElement("span", "", "Choose color"));
+    colorField.append(createElement("span", "", t("modals.labels.chooseColor")));
     colorField.append(colorSwatchGrid(LABEL_COLORS, this.createColor, (color) => {
       this.createColor = color;
       this.render();
     }));
 
-    const removeColor = textButton("x", "Remove color", () => {
+    const removeColor = textButton("x", t("modals.labels.removeColor"), () => {
       this.createColor = "#6f737a";
       this.render();
     });
     removeColor.classList.add("ot-remove-color-button");
 
     const footer = createElement("div", "ot-label-create-footer");
-    const create = createElement("button", this.editingKey ? "mod-cta ot-save-button" : "mod-cta", this.editingKey ? "Save" : "Create");
+    const create = createElement("button", this.editingKey ? "mod-cta ot-save-button" : "mod-cta", this.editingKey ? t("modals.common.save") : t("modals.common.create"));
     addButtonIcon(create, this.editingKey ? "check" : "plus");
     create.type = "submit";
     if (this.editingKey && this.onDelete) {
       const original = this.labels.find((label) => labelKey(label) === this.editingKey);
-      const remove = createElement("button", "mod-warning", "Delete label");
+      const remove = createElement("button", "mod-warning", t("modals.labels.deleteLabel"));
       remove.type = "button";
       addButtonIcon(remove, "trash");
       remove.addEventListener("click", async () => {
@@ -239,7 +240,7 @@ class LabelPickerModal extends Modal {
           if (!deleted) remove.disabled = false;
         } catch (error) {
           console.error(error);
-          new Notice("Could not delete the label.");
+          new Notice(t("modals.labels.deleteFailedNotice"));
           remove.disabled = false;
         }
       });
@@ -249,7 +250,7 @@ class LabelPickerModal extends Modal {
 
     title.addEventListener("input", () => {
       this.createName = title.value;
-      preview.textContent = this.createName || "Label preview";
+      preview.textContent = this.createName || t("modals.labels.previewPlaceholder");
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();

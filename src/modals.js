@@ -1,5 +1,5 @@
 // Barrel for the modal modules so consumers keep one import path.
-const { TextPromptModal, ConfirmModal, alertAction, confirmAction } = require("./modals/prompt-modals");
+const { CreateBoardModal, TextPromptModal, VaultFolderSuggestModal, ConfirmModal, alertAction, confirmAction } = require("./modals/prompt-modals");
 const { LabelPickerModal } = require("./modals/label-picker-modal");
 const { ListColorModal } = require("./modals/list-color-modal");
 const { BoardAppearanceModal } = require("./modals/board-appearance-modal");
@@ -9,6 +9,8 @@ const { CardModal } = require("./modals/card-modal");
 const { CardPickerModal } = require("./modals/card-picker-modal");
 const { CardTemplateModal } = require("./modals/card-template-modal");
 const { CardTemplateLibraryModal } = require("./modals/card-template-library-modal");
+const { BoardSwitchModal, MoveCardToBoardModal, QuickAddCardModal } = require("./modals/board-list-picker-modal");
+const { ArchivedCardsModal } = require("./modals/archived-cards-modal");
 const {
   buildMemberAvatarElement,
   closeMemberPickerPopover,
@@ -19,7 +21,9 @@ const { detailsMdToHtml, autoformatCommandForPrefix, inlineAutoformatMatch, spli
 
 module.exports = {
   ConfirmModal,
+  CreateBoardModal,
   TextPromptModal,
+  VaultFolderSuggestModal,
   LabelPickerModal,
   ListColorModal,
   BoardAppearanceModal,
@@ -29,6 +33,10 @@ module.exports = {
   CardPickerModal,
   CardTemplateModal,
   CardTemplateLibraryModal,
+  BoardSwitchModal,
+  MoveCardToBoardModal,
+  QuickAddCardModal,
+  ArchivedCardsModal,
   buildMemberAvatarElement,
   closeMemberPickerPopover,
   openKanuxMembersSettings,

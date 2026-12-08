@@ -11,26 +11,27 @@ const {
   createElement,
   iconButton,
   renderIcon,
+  t,
 } = require("../helpers");
 const { fillMiniCard } = require("./modal-ui");
 const { CardPickerModal } = require("./card-picker-modal");
 const { DEPENDENCY_LEVELS, openDependencyLevelPicker } = require("./dependency-level-picker");
 
-const MISSING_CARD_NAME = "Missing card";
+function statusLabel(status) {
+  if (status === DEPENDENCY_STATUS_DONE) return t("modals.dependencies.statusDone");
+  if (status === DEPENDENCY_STATUS_MISSING) return t("modals.dependencies.statusMissing");
+  return t("modals.dependencies.statusPending");
+}
 
-const STATUS_LABELS = {
-  [DEPENDENCY_STATUS_DONE]: "Completed",
-  [DEPENDENCY_STATUS_PENDING]: "Pending",
-  [DEPENDENCY_STATUS_MISSING]: "No longer in this vault",
-};
-
-const MISSING_CARD_SUMMARY = {
-  title: MISSING_CARD_NAME,
-  boardName: "",
-  listTitle: "",
-  listColor: "",
-  completed: false,
-};
+function missingCardSummary() {
+  return {
+    title: t("modals.dependencies.missingCard"),
+    boardName: "",
+    listTitle: "",
+    listColor: "",
+    completed: false,
+  };
+}
 
 function quoted(value) {
   return `“${value}”`;
@@ -55,11 +56,11 @@ function buildDependenciesField(modal, dependencies, onChange) {
   // The add control sits beside the caption, the way a section header reads,
   // instead of trailing behind however many dependencies happen to be listed.
   const header = createElement("div", "ot-field-row");
-  const addButton = iconButton("plus", "Add dependency", () => {
+  const addButton = iconButton("plus", t("modals.cardPicker.title"), () => {
     openCardPicker(modal, dependencies, save);
   });
   addButton.classList.add("ot-dependency-add");
-  header.append(createElement("span", "", "Dependencies"), addButton);
+  header.append(createElement("span", "", t("modals.dependencies.title")), addButton);
 
   const sections = createElement("div", "ot-dependency-sections");
   // The summary changes as a side effect of the card controls, so it announces
@@ -70,7 +71,7 @@ function buildDependenciesField(modal, dependencies, onChange) {
   const repaint = () => {
     const gate = modal.plugin.dependencyGateFor(dependencies);
     sections.replaceChildren();
-    if (!gate.total) sections.append(createElement("span", "ot-empty-text", "No dependencies yet"));
+    if (!gate.total) sections.append(createElement("span", "ot-empty-text", t("modals.dependencies.empty")));
     DEPENDENCY_LEVELS.forEach((level) => {
       const entries = gate.entries.filter((entry) => entry.blocking === level.blocking);
       if (entries.length) sections.append(buildLevel(context, level, entries));
@@ -145,7 +146,7 @@ function revealEmptyLevels(sections, drag) {
     if (drawn.has(level.blocking)) return;
     const placeholder = createLevelSection(level, "0");
     placeholder.classList.add("is-empty-level");
-    placeholder.append(createElement("div", "ot-dependency-drop-hint", "Drop here"));
+    placeholder.append(createElement("div", "ot-dependency-drop-hint", t("modals.dependencies.dropHere")));
     bindLevelDropTarget(placeholder, level, drag);
     sections.insertBefore(placeholder, sectionAfter(sections, position));
   });
@@ -171,7 +172,7 @@ function createLevelSection(level, countText) {
 function buildLevel(context, level, entries) {
   const section = createLevelSection(level, String(entries.length));
   const cards = createElement("ul", "ot-dependency-cards");
-  cards.setAttribute("aria-label", `${level.title} dependencies`);
+  cards.setAttribute("aria-label", t("modals.dependencies.groupAria", { level: level.title }));
   entries.forEach((entry) => cards.append(buildDependencyCard(context, entry, level)));
   section.append(cards);
   bindLevelDropTarget(section, level, context.drag);
@@ -240,12 +241,12 @@ function bindCardDrag(item, entry, summary, context) {
  */
 function buildCardTrigger(context, row) {
   const { entry, level, summary } = row;
-  const status = STATUS_LABELS[entry.status] || STATUS_LABELS[DEPENDENCY_STATUS_PENDING];
+  const status = statusLabel(entry.status);
   const trigger = createElement("div", "ot-dependency-card-main");
   trigger.setAttribute("role", "button");
   trigger.setAttribute("aria-haspopup", "true");
-  trigger.setAttribute("aria-label", `${summary.title}: ${status}. Level: ${level.title}. Change level.`);
-  trigger.title = `${summary.title} — ${status}. Change level, or drag to another one.`;
+  trigger.setAttribute("aria-label", t("modals.dependencies.triggerAria", { title: summary.title, status, level: level.title }));
+  trigger.title = t("modals.dependencies.triggerTitle", { title: summary.title, status });
   trigger.tabIndex = context.modal.readOnly ? -1 : 0;
   // Not a form control, so the modal read-only sweep cannot disable it for us.
   if (context.modal.readOnly) trigger.classList.add("is-disabled");
@@ -280,20 +281,20 @@ function levelBadge(level) {
 }
 
 function buildCardRemove(context, entry, name) {
-  const remove = iconButton("x", `Remove dependency on ${quoted(name)}`, () => {
+  const remove = iconButton("x", t("modals.dependencies.removeAria", { name }), () => {
     const index = context.dependencies.findIndex((dependency) => dependency.cardId === entry.cardId);
     if (index >= 0) context.dependencies.splice(index, 1);
     context.save();
   });
   remove.classList.add("ot-dependency-card-remove");
-  remove.title = "Remove dependency";
+  remove.title = t("modals.dependencies.removeTitle");
   remove.draggable = false;
   return remove;
 }
 
 function dependencySummary(modal, entry) {
   const card = modal.plugin.data.cards[entry.cardId];
-  if (!card) return MISSING_CARD_SUMMARY;
+  if (!card) return missingCardSummary();
   return modal.plugin.dependencyCardSummary(card, modal.card && modal.card.boardId);
 }
 
@@ -319,19 +320,21 @@ function paintSummary(summary, gate) {
   if (!gate.total) return;
 
   const pending = gate.pending.length;
-  const noun = pending === 1 ? "dependency" : "dependencies";
-  const verb = pending === 1 ? "is" : "are";
   if (gate.mode === DEPENDENCY_BLOCK_TOTAL) {
     summary.classList.add("is-blocked");
-    summary.textContent = `Blocked until ${pending} ${noun} ${verb} completed.`;
+    summary.textContent = pending === 1
+      ? t("modals.dependencies.blockedOne")
+      : t("modals.dependencies.blockedMany", { count: pending });
     return;
   }
   if (gate.mode === DEPENDENCY_BLOCK_WARN) {
     summary.classList.add("is-warning");
-    summary.textContent = `Asks for confirmation while ${pending} ${noun} ${verb} open.`;
+    summary.textContent = pending === 1
+      ? t("modals.dependencies.warnOne")
+      : t("modals.dependencies.warnMany", { count: pending });
     return;
   }
-  summary.textContent = `${gate.met}/${gate.total} completed.`;
+  summary.textContent = t("modals.dependencies.completedSummary", { met: gate.met, total: gate.total });
 }
 
 module.exports = {

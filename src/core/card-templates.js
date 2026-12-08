@@ -15,13 +15,13 @@ const {
   normalizeNumbering,
   parseCardMarkdown,
   parseTemplateNumbering,
+  t,
   textLine,
   withNumbering,
 } = require("../helpers");
 const { confirmAction } = require("../modals");
 
 const TEMPLATE_FLAG = /(?:^|\r?\n)[ \t]*kanux-template[ \t]*:[ \t]*true[ \t]*(?:\r?\n|$)/i;
-const UNTITLED_TEMPLATE = "Untitled template";
 
 const cardTemplateMethods = {
   templatesFolder(board) {
@@ -59,7 +59,7 @@ const cardTemplateMethods = {
     const parsed = parseCardMarkdown(markdown);
     return {
       filePath: file.path,
-      title: parsed.title || file.basename || UNTITLED_TEMPLATE,
+      title: parsed.title || file.basename || t("core.untitledTemplate"),
       listId: parsed.listId,
       labels: parsed.labels,
       assignees: parsed.assignees || [],
@@ -75,7 +75,7 @@ const cardTemplateMethods = {
    */
   cardAsTemplate(card, title) {
     return {
-      title: textLine(title) || textLine(card.title) || UNTITLED_TEMPLATE,
+      title: textLine(title) || textLine(card.title) || t("core.untitledTemplate"),
       listId: card.listId,
       labels: clone(card.labels || []),
       assignees: clone(card.assignees || []),
@@ -125,7 +125,7 @@ const cardTemplateMethods = {
   },
 
   async nextTemplatePath(folder, title) {
-    const base = cardFileBaseName(title || UNTITLED_TEMPLATE);
+    const base = cardFileBaseName(title || t("core.untitledTemplate"));
     let path = `${folder}/${base}.md`;
     let index = 2;
     while (this.app.vault.getAbstractFileByPath(path)) {
@@ -144,13 +144,13 @@ const cardTemplateMethods = {
     const targetListId = listId || template.listId;
     const board = this.data.boards.find((item) => item.lists.some((list) => list.id === targetListId));
     if (!board) {
-      new Notice("That template's list no longer exists. Open a list menu to choose where the card goes.");
+      new Notice(t("core.template.listMissing"));
       return "";
     }
 
     // The code goes in the card's own field, not its name: a rename must not
     // cost the card its identifier.
-    const cardId = await this.createCard(targetListId, template.title || UNTITLED_TEMPLATE, {
+    const cardId = await this.createCard(targetListId, template.title || t("core.untitledTemplate"), {
       code: formatCardCode(template.numbering),
       labels: template.labels,
       assignees: template.assignees,
@@ -167,7 +167,7 @@ const cardTemplateMethods = {
         await this.bumpTemplateNumbering(template);
       } catch (error) {
         console.error(error);
-        new Notice(`The card was created, but "${template.title}" could not advance its counter, so the next card would repeat ${formatCardCode(template.numbering)}.`);
+        new Notice(t("core.template.counterFailed", { title: template.title, code: formatCardCode(template.numbering) }));
       }
     }
     return cardId;
@@ -211,12 +211,13 @@ const cardTemplateMethods = {
 
     const next = { ...numbering, next: Math.max(0, Math.floor(start)) };
     const reused = this.cardsCarryingCode(template).filter((card) => cardCodeNumber(card.code, next) >= next.next);
+    const code = formatCardCode(next);
     const message = reused.length
-      ? `Restart numbering at ${formatCardCode(next)}? ${reused.length} ${reused.length === 1 ? "card already carries a code" : "cards already carry codes"} from here on, so those numbers would be issued twice.`
-      : `Restart numbering at ${formatCardCode(next)}?`;
+      ? t(reused.length === 1 ? "core.template.restartReusedOne" : "core.template.restartReusedMany", { code, count: reused.length })
+      : t("core.template.restartPlain", { code });
 
-    const confirmed = await confirmAction(this.app, "Restart numbering", message, {
-      confirmText: "Restart",
+    const confirmed = await confirmAction(this.app, t("core.template.restartTitle"), message, {
+      confirmText: t("core.template.restartConfirm"),
       confirmIcon: "rotate-ccw",
       danger: reused.length > 0,
       warning: "",
@@ -225,7 +226,7 @@ const cardTemplateMethods = {
 
     if (!await this.writeTemplateNumbering(template, next)) return false;
     template.numbering = next;
-    new Notice(`Next card from "${template.title}" will be ${formatCardCode(next)}.`);
+    new Notice(t("core.template.nextCode", { title: template.title, code: formatCardCode(next) }));
     return true;
   },
 
@@ -243,7 +244,7 @@ const cardTemplateMethods = {
   async openCardTemplate(template) {
     const file = this.app.vault.getAbstractFileByPath(template.filePath);
     if (!file) {
-      new Notice("That template note is no longer in the vault.");
+      new Notice(t("core.template.noteMissing"));
       return;
     }
     await this.app.workspace.getLeaf(false).openFile(file);
@@ -254,13 +255,13 @@ const cardTemplateMethods = {
    * keeps no link back, so nothing has to be unpicked first.
    */
   async deleteCardTemplate(template) {
-    const title = template.title || UNTITLED_TEMPLATE;
-    const message = `Delete the template "${title}"? Cards already made from it are not affected.`;
-    if (!await confirmAction(this.app, "Delete template", message)) return false;
+    const title = template.title || t("core.untitledTemplate");
+    const message = t("core.template.deleteMessage", { title });
+    if (!await confirmAction(this.app, t("core.template.deleteTitle"), message)) return false;
 
     const file = this.app.vault.getAbstractFileByPath(template.filePath);
     if (file) await this.app.vault.trash(file, true);
-    new Notice(`Template "${title}" deleted.`);
+    new Notice(t("core.template.deleted", { title }));
     return true;
   },
 };
