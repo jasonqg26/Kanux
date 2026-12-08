@@ -215,7 +215,8 @@ const boardIndexMethods = {
         hasMetaLists,
       } = await this.buildBoardFromIndexMarkdown(folderPath, markdown);
 
-      const existingBoard = parsedBoardId ? this.findBoard(parsedBoardId) : null;
+      // An old index has no id of its own and takes the one in its card notes: look that one up too.
+      const existingBoard = this.findBoard(parsedBoardId) || this.findBoard(board.id);
       if (existingBoard && existingBoard.folderPath && existingBoard.folderPath !== folderPath
         && !this.app.vault.getAbstractFileByPath(existingBoard.folderPath)) {
         const previousFolder = existingBoard.folderPath;
@@ -225,6 +226,9 @@ const boardIndexMethods = {
         changed = true;
         continue;
       }
+      // A second folder with the id of a board that is still in its place (a copied board folder)
+      // is not another board: two boards with one id cannot be told apart.
+      if (existingBoard) continue;
 
       if (!explicitIndex && !restoredCards && !hasMetaLists) continue;
       this.data.boards.push(board);

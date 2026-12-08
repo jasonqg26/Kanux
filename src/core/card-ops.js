@@ -529,7 +529,8 @@ const cardOpsMethods = {
     const details = parsed.id ? parsed.details : foreignNoteDetails(markdown);
     const now = new Date().toISOString();
     const card = {
-      id: parsed.id || uid("card"),
+      // A copy of a card note carries that card's id: the id stays with the card that has it.
+      id: parsed.id && !this.data.cards[parsed.id] ? parsed.id : uid("card"),
       boardId: board.id,
       title: parsed.title || file.basename,
       code: cleanCardCode(parsed.code),

@@ -236,7 +236,8 @@ const boardOpsMethods = {
     }
 
     const { board, parsedBoardId } = detected;
-    const existingById = parsedBoardId ? this.findBoard(parsedBoardId) : null;
+    // An old index has no id of its own and takes the one in its card notes: look that one up too.
+    const existingById = this.findBoard(parsedBoardId) || this.findBoard(board.id);
     if (existingById) {
       if (existingById.folderPath && !this.app.vault.getAbstractFileByPath(existingById.folderPath)) {
         const previousFolder = existingById.folderPath;

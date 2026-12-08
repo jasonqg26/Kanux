@@ -100,8 +100,12 @@ const vaultSyncMethods = {
     const cardId = fm["kanban-card-id"] ? String(fm["kanban-card-id"]).trim() : "";
     if (!cardId) return null;
 
+    const card = this.data.cards && this.data.cards[cardId];
+    // A copy of a card note kept elsewhere in the vault is only a note while the card's own note exists.
+    if (card && card.filePath !== file.path && this.app.vault.getAbstractFileByPath(card.filePath)) return null;
+
     const boardId = fm["kanban-board-id"] ? String(fm["kanban-board-id"]).trim() : "";
-    return this.findBoard(boardId) || (this.data.cards && this.data.cards[cardId] ? this.findBoard(this.data.cards[cardId].boardId) : null);
+    return this.findBoard(boardId) || (card ? this.findBoard(card.boardId) : null);
   },
 
   isCardFile(file) {
@@ -688,6 +692,8 @@ const vaultSyncMethods = {
    * create+delete across devices, leaving a duplicate. Keep one canonical file
    * and send the rest to the recoverable trash. The winner is chosen
    * deterministically (device-independent) so peers converge instead of fight.
+   * A sync leaves its duplicates inside the board folder: a same-id note anywhere
+   * else is a copy the user made, and is never trashed.
    */
   async dedupeCardFilesById() {
     const byId = new Map();
@@ -700,12 +706,14 @@ const vaultSyncMethods = {
       byId.get(id).push(file);
     }
 
+    const isOutsideBoards = (file) => !this.data.boards.some((board) => board.folderPath && file.path.startsWith(`${board.folderPath}/`));
     let changed = false;
     for (const [id, files] of byId) {
       if (files.length < 2) continue;
-      // Prefer a file under cards/, then the shortest path, then lexicographic —
-      // all device-independent, so every device keeps the same one.
+      // Prefer a file in a board folder, then under cards/, then the shortest path, then
+      // lexicographic — all device-independent, so every device keeps the same one.
       files.sort((a, b) => {
+        if (isOutsideBoards(a) !== isOutsideBoards(b)) return isOutsideBoards(a) ? 1 : -1;
         const aCards = /(^|\/)cards\//.test(a.path) ? 0 : 1;
         const bCards = /(^|\/)cards\//.test(b.path) ? 0 : 1;
         if (aCards !== bCards) return aCards - bCards;
@@ -716,6 +724,7 @@ const vaultSyncMethods = {
       const card = this.data.cards[id];
       if (card) card.filePath = keep.path;
       for (let i = 1; i < files.length; i += 1) {
+        if (isOutsideBoards(files[i])) continue;
         try {
           await this.app.vault.trash(files[i], false); // recoverable vault .trash
           changed = true;

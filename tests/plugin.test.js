@@ -1887,6 +1887,124 @@ async function testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards() {
   assert.deepStrictEqual(plugin.data.boards, [otherBoard]);
 }
 
+const CARD_1_NOTE = [
+  "---",
+  "kanban-card-id: card-1",
+  "kanban-board-id: board-1",
+  "kanban-list-id: list-1",
+  "---",
+  "",
+  "# Card",
+  "",
+  "## Details",
+  "Original",
+  "",
+  "## Checklist",
+  "",
+  "",
+].join("\n");
+
+// A card whose note was copied to Archive/ and edited there. `usedPath` is the note the card uses.
+function createCopiedNoteScenario(usedPath, extraPaths = [], boardNotePath = "Project/cards/Card.md") {
+  const list = { id: "list-1", title: "Todo", cardIds: ["card-1"] };
+  const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [list] };
+  const card = { id: "card-1", boardId: board.id, listId: list.id, title: "Card", filePath: usedPath, details: "Original" };
+  const files = { Project: { path: "Project", children: [] } };
+  const contents = {};
+  for (const path of [boardNotePath, ...extraPaths]) {
+    files[path] = noteFile(path);
+    contents[path] = CARD_1_NOTE;
+  }
+  files["Archive/Card.md"] = noteFile("Archive/Card.md");
+  contents["Archive/Card.md"] = CARD_1_NOTE.replace("Original", "Edited in the copy");
+  const plugin = createPlugin({ activeBoardId: board.id, boards: [board], cards: { [card.id]: card } }, files);
+  useMemoryVault(plugin, files, contents);
+  // Obsidian has indexed the frontmatter, which is how a card note outside its board is found.
+  plugin.app.metadataCache = { getFileCache: () => ({ frontmatter: { "kanban-card-id": "card-1", "kanban-board-id": "board-1" } }) };
+  const trashed = [];
+  plugin.app.vault.trash = async (file) => {
+    trashed.push(file.path);
+    delete files[file.path];
+  };
+  return { plugin, board, card, trashed };
+}
+
+// 0.5.1: at startup a copy of a card note kept elsewhere in the vault went to the trash, even
+// an edited one, and until then a sync could take the copy for the card.
+async function testACopyOfACardNoteElsewhereIsNeitherTrashedNorTakenForTheCard() {
+  const untouched = createCopiedNoteScenario("Project/cards/Card.md");
+  assert.strictEqual(await untouched.plugin.dedupeCardFilesById(), false);
+  await untouched.plugin.syncBoardCardsFromFolder(untouched.board);
+  assert.deepStrictEqual(untouched.trashed, []);
+  assert.strictEqual(untouched.card.filePath, "Project/cards/Card.md");
+  assert.strictEqual(untouched.card.details, "Original");
+
+  // A sync had taken the copy for the card: the card goes back to its note, the copy stays.
+  const takenOver = createCopiedNoteScenario("Archive/Card.md");
+  await takenOver.plugin.dedupeCardFilesById();
+  assert.deepStrictEqual(takenOver.trashed, []);
+  assert.strictEqual(takenOver.card.filePath, "Project/cards/Card.md");
+
+  // Same, with the board's note outside cards/: being in the board folder alone must win it.
+  const takenOverOutsideCards = createCopiedNoteScenario("Archive/Card.md", [], "Project/Card.md");
+  await takenOverOutsideCards.plugin.dedupeCardFilesById();
+  assert.deepStrictEqual(takenOverOutsideCards.trashed, []);
+  assert.strictEqual(takenOverOutsideCards.card.filePath, "Project/Card.md");
+
+  // What a sync leaves inside the board folder is still collapsed into one note.
+  const syncLeftover = createCopiedNoteScenario("Project/cards/Card.md", ["Project/Card.md"]);
+  assert.strictEqual(await syncLeftover.plugin.dedupeCardFilesById(), true);
+  assert.deepStrictEqual(syncLeftover.trashed, ["Project/Card.md"]);
+}
+
+// 0.5.1: linking a copy of a card note took the id of the card it was copied from, so that
+// card lost its note and showed in two lists.
+async function testLinkingACopyOfACardNoteGivesItItsOwnId() {
+  const { plugin, list, file, contents } = createLinkScenario(CARD_1_NOTE);
+  const original = { id: "card-1", boardId: "board-1", listId: "list-0", title: "Card", filePath: "Project/cards/Card.md" };
+  const originalList = { id: "list-0", title: "Doing", cardIds: [original.id] };
+  plugin.data.boards[0].lists.push(originalList);
+  plugin.data.cards[original.id] = original;
+
+  const cardId = await plugin.linkExistingNoteAsCard(file, list.id);
+
+  assert.notStrictEqual(cardId, original.id);
+  assert.strictEqual(plugin.data.cards[original.id], original);
+  assert.deepStrictEqual(originalList.cardIds, [original.id]);
+  assert.deepStrictEqual(list.cardIds, [cardId]);
+  assert.ok(contents[file.path].includes(`kanban-card-id: ${cardId}\n`));
+
+  await plugin.undoLast();
+  assert.strictEqual(contents[file.path], CARD_1_NOTE);
+  assert.strictEqual(plugin.data.cards[original.id], original);
+  assert.deepStrictEqual(originalList.cardIds, [original.id]);
+}
+
+// 0.5.1: an index written before boards had an id takes the id in its card notes, so a copy of
+// such a board folder came in as a second board with the id of the first. So did, at startup,
+// a copy of any board folder.
+async function testACopiedBoardFolderIsNeverASecondBoardWithTheSameId() {
+  const { BOARD_INDEX_MARKER } = require("../src/helpers");
+  const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [{ id: "list-1", title: "Todo", cardIds: [] }] };
+  const files = { Project: { path: "Project", children: [] } };
+  const contents = {};
+  const addCopy = (folder, index) => {
+    files[folder] = { path: folder, children: [] };
+    for (const [path, text] of [[`${folder}/${folder}.md`, index], [`${folder}/cards/Card.md`, CARD_1_NOTE]]) {
+      files[path] = noteFile(path);
+      contents[path] = text;
+    }
+  };
+  addCopy("CopiaVieja", `# Project Board\n\n${BOARD_INDEX_MARKER}\n\n## Todo\n- [[CopiaVieja/cards/Card]]\n`);
+  addCopy("CopiaNueva", `---\nkanux-board: true\nkanux-board-id: board-1\n---\n\n# Project\n\n${BOARD_INDEX_MARKER}\n`);
+  const plugin = createPlugin({ activeBoardId: board.id, boards: [board], cards: {} }, files);
+  useMemoryVault(plugin, files, contents);
+
+  assert.strictEqual(await plugin.importBoardFromFolder("CopiaVieja"), null);
+  assert.strictEqual(await plugin.restoreBoardsFromIndexFiles(), false);
+  assert.deepStrictEqual(plugin.data.boards, [board]);
+}
+
 async function run() {
   await testMoveCardIsRefusedByATotalBlock();
   await testBlockedCardStillReordersInsideItsList();
@@ -1939,6 +2057,9 @@ async function run() {
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
   await testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards();
+  await testACopyOfACardNoteElsewhereIsNeitherTrashedNorTakenForTheCard();
+  await testLinkingACopyOfACardNoteGivesItItsOwnId();
+  await testACopiedBoardFolderIsNeverASecondBoardWithTheSameId();
   console.log("plugin tests passed");
 }
 
