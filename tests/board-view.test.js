@@ -463,6 +463,62 @@ function testTeamModeDisabledHidesAssigneeColumnAvatarsAndMemberFilter() {
   global.document = oldDoc;
 }
 
+function testTableOnlyListFilterLeavesBoardFilterBadgeInactive() {
+  const view = Object.create(BoardView.prototype);
+  view.tableStates = new Map();
+  const board = { id: "b1", lists: [{ id: "l1", title: "Todo", cardIds: [] }, { id: "l2", title: "Done", cardIds: [] }] };
+  view.getTableState(board).listId = "l2";
+  const badge = { textContent: "", hidden: true };
+  const classes = new Set();
+  view.boardFilterToolbarButton = {
+    classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } },
+    querySelector: () => badge,
+  };
+
+  view.syncBoardFilterToolbarButton(board);
+
+  assert.strictEqual(classes.has("is-active"), false);
+  assert.strictEqual(badge.hidden, true);
+  assert.strictEqual(badge.textContent, "");
+}
+
+function testPersistTableConfigKeepsAssigneeLayoutWithTeamModeOff() {
+  let teamMode = false;
+  const view = Object.create(BoardView.prototype);
+  view.plugin = {
+    isTeamModeEnabled: () => teamMode,
+    saveData: () => Promise.resolve(),
+    data: {
+      tableConfigs: {
+        b1: {
+          nameWidth: 260,
+          order: ["status", "assignee", "dates", "labels"],
+          hidden: ["assignee"],
+          widths: { status: 150, assignee: 240, dates: 155, labels: 190 },
+        },
+      },
+    },
+  };
+  const board = { id: "b1", lists: [] };
+
+  const cfg = view.getTableConfig(board);
+  cfg.order = ["dates", "status", "labels"];
+  cfg.widths.dates = 300;
+  view.persistTableConfig(board, cfg);
+
+  assert.deepStrictEqual(view.plugin.data.tableConfigs.b1, {
+    nameWidth: 260,
+    order: ["dates", "assignee", "status", "labels"],
+    hidden: ["assignee"],
+    widths: { status: 150, assignee: 240, dates: 300, labels: 190 },
+  });
+  teamMode = true;
+  const restored = view.getTableConfig(board);
+  assert.deepStrictEqual(restored.order, ["dates", "assignee", "status", "labels"]);
+  assert.strictEqual(restored.widths.assignee, 240);
+  assert.strictEqual(restored.hidden.has("assignee"), true);
+}
+
 function testBoardToolbarAndMenuExposeSaveListTemplate() {
   const oldDoc = global.document;
   const baseDoc = makeMockDocument();
@@ -587,6 +643,8 @@ testApplyAppearanceClassesTogglesLabelModes();
 testMembersAndAssigneeColumnWorkWithoutSyncDeck();
 testSharedFilterMatchesArchivedMembersAndDates();
 testTeamModeDisabledHidesAssigneeColumnAvatarsAndMemberFilter();
+testTableOnlyListFilterLeavesBoardFilterBadgeInactive();
+testPersistTableConfigKeepsAssigneeLayoutWithTeamModeOff();
 testBoardToolbarAndMenuExposeSaveListTemplate();
 testBoardAndTableViewsLocalizeInSpanish();
 console.log("board view tests passed");

@@ -59,11 +59,16 @@ const tableViewMethods = {
 
   persistTableConfig(board, cfg) {
     this.plugin.data.tableConfigs = this.plugin.data.tableConfigs || {};
+    const saved = this.plugin.data.tableConfigs[board.id] || {};
+    // Columns the current mode leaves out (Assignee without team mode) keep their saved slot, visibility and width.
+    const isShown = (key) => cfg.order.includes(key);
+    const shownOrder = cfg.order.slice();
+    const order = (Array.isArray(saved.order) ? saved.order : []).map((key) => (isShown(key) ? shownOrder.shift() : key));
     this.plugin.data.tableConfigs[board.id] = {
       nameWidth: cfg.nameWidth,
-      order: cfg.order.slice(),
-      hidden: Array.from(cfg.hidden),
-      widths: Object.assign({}, cfg.widths),
+      order: [...order, ...shownOrder].filter(Boolean),
+      hidden: [...cfg.hidden, ...(Array.isArray(saved.hidden) ? saved.hidden : []).filter((key) => !isShown(key))],
+      widths: Object.assign({}, saved.widths, cfg.widths),
     };
     // Per-device UI layout only — never rewrite the synced board files.
     Promise.resolve(this.plugin.saveData(this.plugin.data)).catch(() => {});

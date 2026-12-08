@@ -92,7 +92,7 @@ class BoardView extends ItemView {
     };
     renderColumns();
     const children = [toolbar];
-    if (state.boardFiltersOpen || this.activeFilterCount(state) > 0) {
+    if (state.boardFiltersOpen || this.boardFilterCount(state) > 0) {
       children.push(this.buildBoardFilterBar(board, () => {
         renderColumns();
         this.syncBoardFilterToolbarButton(board);
@@ -107,7 +107,7 @@ class BoardView extends ItemView {
     const btn = this.boardFilterToolbarButton;
     if (!btn || !board) return;
     const state = this.getTableState(board);
-    const count = this.activeFilterCount(state);
+    const count = this.boardFilterCount(state);
     btn.classList.toggle("is-active", !!(state.boardFiltersOpen || count > 0));
     const badge = btn.querySelector(".ot-filter-count-badge");
     if (badge) {

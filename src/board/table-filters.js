@@ -44,6 +44,11 @@ const tableFilterMethods = {
     return count;
   },
 
+  // Board shows every list as a column, so the list filter only applies to Table.
+  boardFilterCount(state) {
+    return state ? this.activeFilterCount({ ...state, listId: "all" }) : 0;
+  },
+
   collectTableData(board, state) {
     const rows = [];
     const labelsByKey = new Map();
@@ -152,7 +157,7 @@ const tableFilterMethods = {
     const bar = createElement("div", "ot-board-filters");
     let controls = null;
     const syncSummary = () => {
-      const activeCount = this.activeFilterCount(state);
+      const activeCount = this.boardFilterCount(state);
       const visible = this.filterAndSortTableRows(rows, { ...state, listId: "all", sort: "board" }).length;
       controls.summary.textContent = t("filters.boardSummary", { visible, total: rows.length });
       controls.clear.disabled = activeCount === 0;
