@@ -5,6 +5,7 @@ const {
   cleanDate,
   cleanCardCode,
   clone,
+  foreignNoteDetails,
   imageRefsFromMarkdown,
   isImagePath,
   labelKey,
@@ -358,7 +359,8 @@ const cardOpsMethods = {
     if (parsed.startDate !== null) card.startDate = parsed.startDate;
     if (parsed.dueDate !== null) card.dueDate = parsed.dueDate;
     if (parsed.position !== null) card.position = parsed.position;
-    card.details = parsed.details;
+    // An adopted plain note stays as the user wrote it until its first write: keep all of its text.
+    card.details = parsed.id ? parsed.details : foreignNoteDetails(markdown);
     card.checklists = normalizeChecklists(parsed.checklists, []);
     if (parsed.dependencies !== null) card.dependencies = normalizeDependencies(parsed.dependencies);
     this.diskSignatures.set(card.id, markdown);

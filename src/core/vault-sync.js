@@ -10,6 +10,7 @@ const {
   decodeListMeta,
   normalizeChecklists,
   normalizeDependencies,
+  foreignNoteDetails,
   parseCardMarkdown,
   uid,
 } = require("../helpers");
@@ -547,13 +548,15 @@ const vaultSyncMethods = {
       const now = new Date().toISOString();
       const card = existing || { id: cardId, createdAt: now };
       const nextTitle = parsed.title || file.basename;
+      // A note Kanux has not written yet (no card id) keeps all its text; the writer only knows Details/Checklist.
+      const nextDetails = parsed.id ? parsed.details : foreignNoteDetails(markdown);
       const nextCompleted = parsed.completed !== null ? parsed.completed : !!card.completed;
       const nextArchived = parsed.archived !== null ? parsed.archived : !!card.archived;
       const previousSignature = this.diskSignatures.get(card.id || cardId);
       if (previousSignature !== undefined && previousSignature !== markdown) changed = true;
       if (existing && (
         existing.title !== nextTitle
-        || existing.details !== parsed.details
+        || existing.details !== nextDetails
         || existing.completed !== nextCompleted
         || existing.archived !== nextArchived
         || existing.listId !== targetList.id
@@ -576,7 +579,7 @@ const vaultSyncMethods = {
         position: parsed.position !== null ? parsed.position : (card.position != null ? card.position : 0),
         labels: parsed.labels.length ? this.normalizeCardLabels(parsed.labels) : this.normalizeCardLabels(card.labels || []),
         assignees: this.normalizeAssignees(parsed.assignees !== null ? parsed.assignees : card.assignees || []),
-        details: parsed.details,
+        details: nextDetails,
         checklists: normalizeChecklists(parsed.checklists, []),
         // Same rule as `code` above: an empty list is what an older peer writes
         // for a key it does not model, so it cannot be allowed to win.

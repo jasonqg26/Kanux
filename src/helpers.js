@@ -79,6 +79,7 @@ module.exports = {
   getSection: markdown.getSection,
   getSectionAny: markdown.getSectionAny,
   extraFrontmatterLines: markdown.extraFrontmatterLines,
+  foreignNoteDetails: markdown.foreignNoteDetails,
   parseChecklist: checklists.parseChecklist,
   checklistItemNoteBody: checklists.checklistItemNoteBody,
   checklistItemNoteWithBody: checklists.checklistItemNoteWithBody,

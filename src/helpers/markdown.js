@@ -230,10 +230,43 @@ function extraFrontmatterLines(markdown) {
   return kept;
 }
 
+/**
+ * The text of a note that was not written by Kanux, to keep as card details:
+ * everything after the frontmatter and the title, minus the one section
+ * parseCardMarkdown reads as the checklist and the heading lines the written
+ * note cannot hold inside Details.
+ */
+function foreignNoteDetails(markdown) {
+  let body = String(markdown || "").replace(/\r\n/g, "\n");
+  const frontmatter = body.match(/^---\n[\s\S]*?\n---\n*/);
+  if (frontmatter) body = body.slice(frontmatter[0].length);
+  body = body.replace(/^#\s+.+\n{0,2}/, "");
+
+  const honoured = honouredHeadings(markdown);
+  const parsedChecklist = `## ${findSection(markdown, CHECKLIST_HEADINGS).heading}`;
+  // The writer adds "## Details" itself, and a canonical heading left inside Details would be read back as a section.
+  const unwritable = new Set(
+    [...CARD_SECTION_HEADINGS, ...DETAILS_HEADINGS.filter((heading) => honoured.includes(heading))].map((heading) => `## ${heading}`),
+  );
+  const kept = [];
+  let inParsedChecklist = false;
+  let checklistSeen = false;
+  for (const line of body.split("\n")) {
+    if (/^##\s/.test(line)) {
+      inParsedChecklist = !checklistSeen && line.trimEnd() === parsedChecklist;
+      checklistSeen = checklistSeen || inParsedChecklist;
+    }
+    if (inParsedChecklist || unwritable.has(line.trimEnd())) continue;
+    kept.push(line);
+  }
+  return kept.join("\n").trim();
+}
+
 module.exports = {
   getSection,
   getSectionAny,
   extraFrontmatterLines,
+  foreignNoteDetails,
   parseCardMarkdown,
   encodeListMeta,
   decodeListMeta,

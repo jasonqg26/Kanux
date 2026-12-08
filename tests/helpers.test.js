@@ -27,6 +27,7 @@ const {
   encodeListMeta,
   extraFrontmatterLines,
   fieldDateLabel,
+  foreignNoteDetails,
   getLocale,
   matchesDateFilter,
   checklistItems,
@@ -894,6 +895,27 @@ function testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts() {
   assert.deepStrictEqual(checklistItemTexts(twice), [["Arriba"]]);
 }
 
+// Bugs 3 and 4 (0.5.0): a note Kanux did not write keeps all of its text as details.
+function testForeignNoteDetailsKeepsWhatTheParserDoesNotRead() {
+  assert.strictEqual(
+    foreignNoteDetails("---\naliases: [a]\n---\n\n# Título\n\nUno\n\n## Notas\nDos\n"),
+    "Uno\n\n## Notas\nDos",
+  );
+  assert.strictEqual(foreignNoteDetails("# T\r\n\r\nUno\r\n\r\n## Notas\r\nDos\r\n"), "Uno\n\n## Notas\nDos");
+  assert.strictEqual(foreignNoteDetails("# T\n\n## Detalles\nHola\n\n## Tareas\n- [ ] Uno\n"), "Hola");
+
+  // With a canonical heading in the note the parser does not read "## Tareas"
+  // as the checklist, so that text has nowhere else to live.
+  const mixed = "# T\n\n## Details\nHola\n\n## Tareas\n- [ ] Uno\n";
+  assert.deepStrictEqual(checklistItemTexts(parseCardMarkdown(mixed)), [[]]);
+  assert.strictEqual(foreignNoteDetails(mixed), "Hola\n\n## Tareas\n- [ ] Uno");
+
+  // Only the one section the parser reads as the checklist leaves the details.
+  const twice = "# T\n\n## Tareas\n- [ ] Uno\n\n## Tareas\n- [ ] Dos\n";
+  assert.deepStrictEqual(checklistItemTexts(parseCardMarkdown(twice)), [["Uno"]]);
+  assert.strictEqual(foreignNoteDetails(twice), "## Tareas\n- [ ] Dos");
+}
+
 // Bug 4 (0.5.0): rewriting a card note dropped every frontmatter key Kanux does not write.
 function testExtraFrontmatterLinesKeepsOnlyKeysKanuxDoesNotWrite() {
   const note = [
@@ -927,6 +949,7 @@ testBug2SpanishHeadingInsideDetailsDoesNotCutIt();
 testBug2SubheadingNamedLikeASectionIsNotTheSection();
 testBug2DetallesIsTheDetailsOfACardWithNoDetailsHeading();
 testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts();
+testForeignNoteDetailsKeepsWhatTheParserDoesNotRead();
 testExtraFrontmatterLinesKeepsOnlyKeysKanuxDoesNotWrite();
 testExtraFrontmatterLinesKeepsBlankLinesInsideABlock();
 testRegisteredIconAndGenericFallback();

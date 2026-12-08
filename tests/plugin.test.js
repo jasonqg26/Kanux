@@ -1580,6 +1580,44 @@ function useMemoryVault(plugin, files, contents) {
   plugin.normalizeCardFilePath = async () => false;
 }
 
+// Bug 3 (0.5.0): importing a folder left a plain note with empty details, and
+// the next write replaced the note with the empty card template.
+async function testBug3ImportedPlainNoteKeepsItsWholeBody() {
+  const plainPath = "Mixta/Reunión.md";
+  const body = "Primer párrafo.\n\n## Notas\nTexto bajo un encabezado propio.";
+  const files = {
+    Mixta: { path: "Mixta", children: [] },
+    "Mixta/Tarea.md": noteFile("Mixta/Tarea.md"),
+    [plainPath]: noteFile(plainPath),
+  };
+  const contents = {
+    "Mixta/Tarea.md": "---\nkanban-card-id: card-1\nkanban-board-id: board-mix\nkanban-list-id: list-1\n---\n\n# Tarea\n\n## Details\nYa era card\n",
+    [plainPath]: `---\naliases: [junta]\n---\n\n# Reunión\n\n${body}\n`,
+  };
+  const plugin = createPlugin({ activeBoardId: "", boards: [], cards: {} }, files);
+  useMemoryVault(plugin, files, contents);
+
+  const board = await plugin.importBoardFromFolder("Mixta");
+  const card = plugin.findCardByPath(plainPath);
+  assert.strictEqual(card.title, "Reunión");
+  assert.strictEqual(card.details, body);
+
+  // The note is still as the user wrote it, so opening the card reads it again.
+  await plugin.hydrateCardFromFile(card);
+  assert.strictEqual(card.details, body);
+
+  // So does a sync after the user edits it in the editor.
+  contents[plainPath] = contents[plainPath].replace("Primer párrafo.", "Primer párrafo, editado.");
+  await plugin.syncBoardCardsFromFolder(board);
+  const editedBody = body.replace("Primer párrafo.", "Primer párrafo, editado.");
+  assert.strictEqual(card.details, editedBody);
+
+  await plugin.writeCardFile(card);
+  assert.ok(contents[plainPath].includes(`\n## Details\n${editedBody}\n`));
+  assert.ok(contents[plainPath].includes("\naliases: [junta]\n"));
+  assert.strictEqual(plugin.data.cards["card-1"].details, "Ya era card");
+}
+
 function createWrittenCardScenario() {
   const list = { id: "list-1", title: "Doing", color: "#3b82f6", cardIds: ["card-0", "card-1"] };
   const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [list] };
@@ -1735,6 +1773,7 @@ async function run() {
   await testSaveRenameDeleteListTemplatesAndEmptyBoardGuard();
   await testCreateBoardFromListTemplateAndEmptyListsOption();
   await testSaveBoardListTemplateCommandAndSettingsManagement();
+  await testBug3ImportedPlainNoteKeepsItsWholeBody();
   await testWriteCardFileWritesANormalCardExactlyAsBefore();
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
