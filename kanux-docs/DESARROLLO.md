@@ -40,11 +40,13 @@ En vez de copiar archivos después de cada cambio, se enlaza la carpeta del plug
    ```
 
 3. En Obsidian, recargá con el comando **Reload app without saving** (`Ctrl+R`).
-4. Antes de hacer commit, corré las pruebas:
+4. Antes de hacer commit, corré el chequeo completo (build, las cuatro suites, sintaxis de todo `src/` y las reglas del proyecto):
 
    ```powershell
-   node tests/helpers.test.js; node tests/modals.test.js; node tests/plugin.test.js; node tests/board-view.test.js
+   node check.js
    ```
+
+   Para correr una sola suite mientras trabajás: `node tests/plugin.test.js`.
 
 ## Qué cubre cada suite
 
