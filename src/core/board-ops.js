@@ -5,6 +5,10 @@ const { LIST_COLORS, VIEW_TYPE, cleanColor, cleanWipLimit, t, textLine, uid } = 
 // delete/move flows for boards and lists.
 const { CreateBoardModal, TextPromptModal, VaultFolderSuggestModal, confirmAction } = require("../modals");
 
+function isInside(folderPath, path) {
+  return !!path && path.startsWith(`${folderPath}/`);
+}
+
 const boardOpsMethods = {
   getBoard() {
     return this.findBoard(this.data.activeBoardId) || this.data.boards[0] || null;
@@ -320,18 +324,46 @@ const boardOpsMethods = {
     return `${nextFolder}/${filePath.slice(previousFolder.length + 1)}`;
   },
 
+  // Notes in the board's folder that belong to cards of other boards: the note of a card moved
+  // to another board without it, and the checklist notes every moved card leaves behind.
+  foreignNotesInBoardFolder(board) {
+    return Object.values(this.data.cards)
+      .filter((card) => card.boardId !== board.id)
+      .flatMap((card) => [
+        card.filePath,
+        ...(card.checklists || []).flatMap((checklist) => (checklist.items || []).map((item) => item.filePath)),
+      ])
+      .filter((path) => isInside(board.folderPath, path) && this.app.vault.getAbstractFileByPath(path));
+  },
+
+  // Counts the card notes that really go to the trash, and says which notes stay.
+  deleteBoardWarning(board, keptNotes) {
+    const count = Object.values(this.data.cards)
+      .filter((card) => card.boardId === board.id && isInside(board.folderPath, card.filePath)).length;
+    const warning = t(count === 1 ? "core.board.deleteWarningOne" : "core.board.deleteWarningMany", { name: board.name, count });
+    return keptNotes.length ? `${warning} ${t("core.board.deleteKeepsNotes", { count: keptNotes.length })}` : warning;
+  },
+
+  // Trashes what a folder holds except `keptPaths`, which keeps the folders they are in.
+  async trashFolderExcept(folder, keptPaths) {
+    for (const child of [...folder.children]) {
+      if (keptPaths.includes(child.path)) continue;
+      if (keptPaths.some((path) => isInside(child.path, path))) await this.trashFolderExcept(child, keptPaths);
+      else await this.app.vault.trash(child, true);
+    }
+  },
+
   async deleteBoard(boardId) {
     const board = this.findBoard(boardId);
     if (!board) return;
 
     const cards = Object.values(this.data.cards).filter((card) => card.boardId === board.id);
-    const warning = cards.length === 1
-      ? t("core.board.deleteWarningOne", { name: board.name })
-      : t("core.board.deleteWarningMany", { name: board.name, count: cards.length });
-    if (!await confirmAction(this.app, t("core.board.deleteTitle"), warning)) return;
+    const keptNotes = this.foreignNotesInBoardFolder(board);
+    if (!await confirmAction(this.app, t("core.board.deleteTitle"), this.deleteBoardWarning(board, keptNotes))) return;
 
     const folder = this.app.vault.getAbstractFileByPath(board.folderPath);
-    if (folder) await this.app.vault.trash(folder, true);
+    if (folder && keptNotes.length) await this.trashFolderExcept(folder, keptNotes);
+    else if (folder) await this.app.vault.trash(folder, true);
 
     this.pruneBoardsMatching((item) => item.id === board.id);
     cards.forEach((card) => this.diskSignatures.delete(card.id));

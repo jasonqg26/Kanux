@@ -128,6 +128,7 @@ module.exports = {
   "core.board.deleteTitle": "Eliminar tablero",
   "core.board.deleteWarningOne": "¿Eliminar \"{name}\" y toda su carpeta, incluida 1 tarjeta vinculada? La carpeta se moverá a la papelera.",
   "core.board.deleteWarningMany": "¿Eliminar \"{name}\" y toda su carpeta, incluidas {count} tarjetas vinculadas? La carpeta se moverá a la papelera.",
+  "core.board.deleteKeepsNotes": "Las notas de tarjetas que ahora están en otros tableros se quedan en la carpeta: {count}.",
   "core.list.addTitle": "Añadir lista",
   "core.list.namePlaceholder": "Nombre de la lista",
   "core.list.renameTitle": "Renombrar lista",

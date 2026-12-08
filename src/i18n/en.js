@@ -128,6 +128,7 @@ module.exports = {
   "core.board.deleteTitle": "Delete board",
   "core.board.deleteWarningOne": "Delete \"{name}\" and its entire folder, including 1 linked card? The folder will be moved to the trash.",
   "core.board.deleteWarningMany": "Delete \"{name}\" and its entire folder, including {count} linked cards? The folder will be moved to the trash.",
+  "core.board.deleteKeepsNotes": "Notes of cards that are now on other boards stay in the folder: {count}.",
   "core.list.addTitle": "Add list",
   "core.list.namePlaceholder": "List name",
   "core.list.renameTitle": "Rename list",

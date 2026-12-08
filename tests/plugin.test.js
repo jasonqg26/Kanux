@@ -1842,6 +1842,51 @@ async function testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite() {
   assert.strictEqual(contents[card.filePath], expected);
 }
 
+// 0.5.1: deleting a board trashed its whole folder, with the notes of cards that had gone to
+// another board without them, and the confirmation counted cards whose note was not in it.
+async function testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards() {
+  const { t } = require("../src/helpers");
+  const board = { id: "board-1", name: "Project", folderPath: "Project", lists: [] };
+  const otherBoard = { id: "board-2", name: "Other", folderPath: "Other", lists: [{ id: "list-2", title: "Todo", cardIds: ["card-moved"] }] };
+  const own = { id: "card-own", boardId: board.id, filePath: "Project/cards/Own.md" };
+  const linked = { id: "card-linked", boardId: board.id, filePath: "Diario/Linked.md" };
+  const moved = {
+    id: "card-moved",
+    boardId: otherBoard.id,
+    listId: "list-2",
+    filePath: "Project/cards/Moved.md",
+    checklists: [{ items: [{ filePath: "Project/checklist-items/Paso.md" }] }],
+  };
+  const files = {};
+  const add = (path, children) => {
+    files[path] = children ? { path, children } : { path, extension: path.split(".").pop() };
+    return files[path];
+  };
+  add("Project", [
+    add("Project/Project.md"),
+    add("Project/cards", [add("Project/cards/Own.md"), add("Project/cards/Moved.md")]),
+    add("Project/checklist-items", [add("Project/checklist-items/Paso.md"), add("Project/checklist-items/Propio.md")]),
+    add("Project/attachments", [add("Project/attachments/foto.png")]),
+  ]);
+  add("Diario/Linked.md");
+  const plugin = createPlugin({ activeBoardId: board.id, boards: [board, otherBoard], cards: { [own.id]: own, [linked.id]: linked, [moved.id]: moved } }, files);
+  const trashed = [];
+  plugin.app.vault.trash = async (target) => { trashed.push(target.path); };
+
+  // One note of this board is in the folder; the linked one lives elsewhere and is not trashed.
+  assert.strictEqual(
+    plugin.deleteBoardWarning(board, plugin.foreignNotesInBoardFolder(board)),
+    `${t("core.board.deleteWarningOne", { name: "Project" })} ${t("core.board.deleteKeepsNotes", { count: 2 })}`,
+  );
+
+  await plugin.deleteBoard(board.id);
+
+  assert.deepStrictEqual(trashed, ["Project/Project.md", "Project/cards/Own.md", "Project/checklist-items/Propio.md", "Project/attachments"]);
+  assert.deepStrictEqual(plugin.data.cards, { [moved.id]: moved });
+  assert.strictEqual(moved.filePath, "Project/cards/Moved.md");
+  assert.deepStrictEqual(plugin.data.boards, [otherBoard]);
+}
+
 async function run() {
   await testMoveCardIsRefusedByATotalBlock();
   await testBlockedCardStillReordersInsideItsList();
@@ -1893,6 +1938,7 @@ async function run() {
   await testWriteCardFileWritesANormalCardExactlyAsBefore();
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
   await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
+  await testDeleteBoardLeavesTheNotesOfCardsOnOtherBoards();
   console.log("plugin tests passed");
 }
 
