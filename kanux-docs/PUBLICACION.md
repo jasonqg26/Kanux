@@ -4,27 +4,31 @@ Kanux no tiene servidor: "desplegar" es crear una release en GitHub con `main.js
 
 ## Pasos
 
-1. En `developer`, subí la versión en dos archivos:
-   - `manifest.json`: `"version": "0.5.0"`.
-   - `versions.json`: agregá `"0.5.0": "1.5.0"` (la versión mínima de Obsidian, igual que `minAppVersion`).
-2. Corré `node check.js`, hacé commit (`chore: release 0.5.0`) y push a `developer`.
-3. En GitHub: **Actions → Release → Run workflow** (rama `developer`).
+1. Hacé push de tus cambios a `developer` (con `node check.js` pasando).
+2. En GitHub: **Actions → Release → Run workflow**, rama `developer`.
+3. En **Version** escribí la versión nueva, por ejemplo `0.5.1`, y tocá **Run workflow**.
 
-El workflow valida la versión, corre `node check.js`, construye `main.js` y publica la release con notas generadas a partir de los commits. Si querés notas a mano, editá la release después.
+El workflow sube la versión en `manifest.json` y `versions.json`, corre `node check.js`, hace el commit `chore: release 0.5.1` en `developer` (autor `github-actions[bot]`) y publica la release con `main.js`, `manifest.json` y `styles.css`. Las notas se generan solas; si querés otras, editá la release después.
+
+Si dejás **Version** vacío, publica la versión que ya está en `manifest.json` (útil si la subiste a mano).
 
 ## Reglas
 
-- La etiqueta es la versión tal cual, sin `v` (`0.5.0`, no `v0.5.0`): Obsidian lo exige.
-- Subí la versión **solo** al publicar. Si `developer` dice `0.5.0` y la release no existe, Obsidian avisa de una actualización que no puede bajar.
+- La versión va sin `v` (`0.5.1`, no `v0.5.1`): Obsidian lo exige. El workflow rechaza otro formato.
+- Tiene que ser mayor que la de `manifest.json`; no se puede publicar una versión vieja.
+- No subas la versión a mano en `developer` sin publicar: Obsidian avisaría de una actualización que no puede bajar.
 - `main.js` no está en Git: lo genera `node build.js` en local y el workflow en cada release.
+- Después de publicar, hacé `git pull` en local para traer el commit de la versión.
 
 ## Si algo falla
 
 | Error del workflow | Solución |
 | --- | --- |
-| `versions.json needs ...` | Agregá la línea que pide a `versions.json`, commit y volvé a correrlo. |
-| `Release X already exists` | Esa versión ya salió: subí el número. |
-| Falla `node check.js` | Corré `node check.js` en local, corregí y volvé a hacer push. |
+| `is not a version like 0.5.1` | Escribí solo números con puntos, sin `v`. |
+| `must be newer than ...` | Elegí una versión mayor que la actual. |
+| `Release X already exists` | Esa versión ya salió: elegí otra. |
+| Falla `node check.js` | Corré `node check.js` en local, corregí, hacé push y volvé a correrlo. No se publicó nada. |
+| Falla el push del commit | Alguien subió algo a `developer` mientras corría: volvé a correrlo. |
 | El job aparece como omitido | Se corrió desde otra rama; elegí `developer`. |
 
 ## Volver atrás
