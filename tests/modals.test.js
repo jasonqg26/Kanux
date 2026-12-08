@@ -152,7 +152,7 @@ function testChecklistNoteDraftLifecycle() {
   modal.checklistNoteDrafts = new Map();
   modal.editingChecklistNotes = new Set();
 
-  modal.beginChecklistNoteEdit("Checklist item.md", "Original");
+  modal.beginChecklistNoteEdit("Checklist item.md");
   modal.updateChecklistNoteDraft("Checklist item.md", "Unsaved **change**");
   assert.strictEqual(modal.checklistNoteDrafts.get("Checklist item.md"), "Unsaved **change**");
   assert.strictEqual(modal.editingChecklistNotes.has("Checklist item.md"), true);
@@ -341,31 +341,173 @@ function testArchivedCardBannerOffersRestore() {
   }
 }
 
-async function testPendingDescriptionAttachmentsFollowSaveAndCancel() {
+// Every vault and plugin call below resolves at once, so one macrotask drains onClose.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A loaded, editable card modal; `events` records saves, note writes and the lock release in order. */
+function makeClosingCardModal(notes = {}) {
+  const events = [];
   const trashed = [];
   const modal = Object.create(CardModal.prototype);
-  modal.pendingDetailAttachments = new Set([
-    "Board/attachments/kept.png",
-    "Board/attachments/removed.png",
-  ]);
+  Object.assign(modal, {
+    cardId: "card-1",
+    card: { id: "card-1" },
+    lockBoardId: "board-1",
+    readOnly: false,
+    saveTimer: null,
+    savePromise: Promise.resolve(),
+    localDetails: "",
+    detailsDraft: "",
+    editingDetails: false,
+    detailsUndoRecorded: false,
+    localGlobalLabels: [],
+    checklistNoteDrafts: new Map(),
+    editingChecklistNotes: new Set(),
+    pendingDetailAttachments: new Set(),
+    contentEl: { replaceChildren() {} },
+    destroyEmbeddedEditors() {},
+    closeSideSheet() {},
+    cardPatch() { return { details: this.localDetails }; },
+  });
+  modal.plugin = {
+    async updateCard(cardId, patch, labels, options) { events.push(["save", patch.details, options.recordUndo]); },
+    async releaseCardLock() { events.push(["release"]); },
+  };
   modal.app = {
     vault: {
-      getAbstractFileByPath(path) { return { path }; },
+      getAbstractFileByPath(path) { return { path, extension: "md" }; },
+      async read(file) { return notes[file.path]; },
+      async modify(file, text) {
+        notes[file.path] = text;
+        events.push(["note", file.path]);
+      },
       async trash(file) { trashed.push(file.path); },
     },
   };
+  return { modal, events, trashed, notes };
+}
 
-  await modal.finalizePendingDetailAttachments("![[Board/attachments/kept.png]]");
-  assert.deepStrictEqual(trashed, ["Board/attachments/removed.png"]);
-  assert.strictEqual(modal.pendingDetailAttachments.size, 0);
+/**
+ * Closing can beat the 900 ms description autosave (the mobile back button
+ * does), so the typed draft is written on the way out.
+ */
+async function testClosingWritesTheDescriptionDraft() {
+  const typed = makeClosingCardModal();
+  Object.assign(typed.modal, {
+    localDetails: "Saved",
+    editingDetails: true,
+    detailsDraft: "Saved and typed",
+    detailsUndoRecorded: true,
+  });
+  typed.modal.onClose();
+  await settle();
+  assert.deepStrictEqual(typed.events, [["save", "Saved and typed", false], ["release"]]);
 
-  modal.pendingDetailAttachments.add("Board/attachments/cancelled.png");
-  await modal.discardPendingDetailAttachments();
-  assert.deepStrictEqual(trashed, [
-    "Board/attachments/removed.png",
-    "Board/attachments/cancelled.png",
-  ]);
+  // A title edit still queued at close keeps the undo snapshot it would have taken.
+  const prevWindow = global.window;
+  global.window = { clearTimeout() {} };
+  try {
+    const renamed = makeClosingCardModal();
+    renamed.modal.saveTimer = 1;
+    renamed.modal.detailsUndoRecorded = true;
+    renamed.modal.onClose();
+    await settle();
+    assert.deepStrictEqual(renamed.events, [["save", "", true], ["release"]]);
+  } finally {
+    global.window = prevWindow;
+  }
+}
+
+/**
+ * A checklist note's unwritten draft is saved on close. One the autosave
+ * already wrote is not written again, so a newer copy on disk survives.
+ */
+async function testClosingWritesOnlyUnsavedChecklistNotes() {
+  const { modal, notes } = makeClosingCardModal({
+    "Typed.md": "Before\n",
+    "Autosaved.md": "Before\n",
+    "Opened.md": "Edited on another device\n",
+  });
+  modal.beginChecklistNoteEdit("Opened.md");
+  modal.beginChecklistNoteEdit("Typed.md");
+  modal.updateChecklistNoteDraft("Typed.md", "Typed before closing");
+  modal.beginChecklistNoteEdit("Autosaved.md");
+  modal.updateChecklistNoteDraft("Autosaved.md", "Autosaved");
+  await modal.persistChecklistNote("Autosaved.md", "Autosaved");
+  notes["Autosaved.md"] = "Edited on another device\n";
+
+  modal.onClose();
+  await settle();
+  assert.strictEqual(notes["Typed.md"], "Typed before closing\n");
+  assert.strictEqual(notes["Autosaved.md"], "Edited on another device\n");
+  assert.strictEqual(notes["Opened.md"], "Edited on another device\n");
+}
+
+/** Pasted images are kept or trashed against the description as closing saved it. */
+async function testClosingKeepsOnlyImagesTheSavedDescriptionUses() {
+  const { modal, trashed } = makeClosingCardModal();
+  Object.assign(modal, {
+    localDetails: "Notes",
+    editingDetails: true,
+    detailsDraft: "Notes\n\n![[Board/attachments/kept.png]]",
+    pendingDetailAttachments: new Set(["Board/attachments/kept.png", "Board/attachments/dropped.png"]),
+  });
+  modal.onClose();
+  await settle();
+  assert.deepStrictEqual(trashed, ["Board/attachments/dropped.png"]);
   assert.strictEqual(modal.pendingDetailAttachments.size, 0);
+}
+
+/** The lock is held until every save has landed, and released even when one fails. */
+async function testClosingReleasesTheLockAfterSaving() {
+  const inFlight = makeClosingCardModal();
+  let finishSave;
+  inFlight.modal.savePromise = new Promise((resolve) => { finishSave = resolve; })
+    .then(() => inFlight.events.push(["save"]));
+  inFlight.modal.onClose();
+  await settle();
+  assert.deepStrictEqual(inFlight.events, []);
+  finishSave();
+  await settle();
+  assert.deepStrictEqual(inFlight.events, [["save"], ["release"]]);
+
+  const failing = makeClosingCardModal();
+  Object.assign(failing.modal, { editingDetails: true, detailsDraft: "Typed" });
+  failing.modal.plugin.updateCard = async () => { throw new Error("disk full"); };
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    failing.modal.onClose();
+    await settle();
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.deepStrictEqual(failing.events, [["release"]]);
+}
+
+/**
+ * Deleting a pasted image's line must not trash the file mid-edit, or undo
+ * brings back a broken embed. Closing, or losing the lock, decides against
+ * the saved description.
+ */
+async function testDroppedImagesWaitForCloseOrLockLoss() {
+  const { modal, trashed } = makeClosingCardModal();
+  modal.editingDetails = true;
+  modal.pendingDetailAttachments = new Set(["Board/attachments/pasted.png"]);
+  await modal.autoSaveDetails("Text after deleting the image line");
+  assert.deepStrictEqual(trashed, []);
+  modal.detailsDraft = "Text\n\n![[Board/attachments/pasted.png]]";
+  modal.onClose();
+  await settle();
+  assert.deepStrictEqual(trashed, []);
+
+  const lockLost = makeClosingCardModal();
+  lockLost.modal.render = () => {};
+  lockLost.modal.localDetails = "![[Board/attachments/autosaved.png]]";
+  lockLost.modal.pendingDetailAttachments = new Set(["Board/attachments/autosaved.png", "Board/attachments/unsaved.png"]);
+  lockLost.modal.enterReadOnly({ name: "Ana" });
+  await settle();
+  assert.deepStrictEqual(lockLost.trashed, ["Board/attachments/unsaved.png"]);
 }
 
 function makePopoverMockDom() {
@@ -877,7 +1019,11 @@ async function run() {
   await testAutoSaveKeepsTheEditingSessionOpen();
   await testAutoSaveRecordsOneUndoPerEditingSession();
   testArchivedCardBannerOffersRestore();
-  await testPendingDescriptionAttachmentsFollowSaveAndCancel();
+  await testClosingWritesTheDescriptionDraft();
+  await testClosingWritesOnlyUnsavedChecklistNotes();
+  await testClosingKeepsOnlyImagesTheSavedDescriptionUses();
+  await testClosingReleasesTheLockAfterSaving();
+  await testDroppedImagesWaitForCloseOrLockLoss();
   await testMemberPickerFiltersAndCreatesInlineMembers();
   testCardAndTemplateModalsRenderMembersWithoutSyncDeck();
   testCreateBoardModalAdvancedFolderAndPreview();

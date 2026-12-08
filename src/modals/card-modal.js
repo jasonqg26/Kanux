@@ -180,7 +180,7 @@ class CardModal extends Modal {
       this.saveTimer = null;
     }
     this.stopLockHeartbeat();
-    this.discardPendingDetailAttachments().catch(console.error);
+    this.finalizePendingDetailAttachments(this.localDetails).catch(console.error);
     if (this.plugin.editingCardId === this.cardId) this.plugin.editingCardId = null;
     if (this.plugin.viewRefreshPending) this.plugin.refreshViews();
     new Notice(t("board.card.editingNotice", { name: (holder && holder.name) || t("board.card.someone") }));
@@ -507,16 +507,13 @@ class CardModal extends Modal {
     this.stopLockHeartbeat();
     this.destroyEmbeddedEditors();
     this.closeSideSheet();
-    this.discardPendingDetailAttachments().catch(console.error);
-    if (!this.readOnly && this.lockBoardId && this.plugin.releaseCardLock) {
-      this.plugin.releaseCardLock(this.lockBoardId, this.cardId).catch(() => {});
-    }
+    const releaseLock = !this.readOnly && this.lockBoardId && this.plugin.releaseCardLock;
+    // Release the lock only after the last edits are on disk.
+    this.flushOnClose()
+      .catch(console.error)
+      .then(() => releaseLock && this.plugin.releaseCardLock(this.lockBoardId, this.cardId))
+      .catch(() => {});
     if (this.plugin.editingCardId === this.cardId) this.plugin.editingCardId = null;
-    if (this.saveTimer) {
-      window.clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-      this.saveNow().catch(console.error);
-    }
     // Board views stayed frozen while this modal was editing; catch them up.
     if (this.plugin.viewRefreshPending) this.plugin.refreshViews();
     this.contentEl.replaceChildren();
@@ -649,9 +646,9 @@ class CardModal extends Modal {
 
   /**
    * Writes the description mid-edit, leaving the editing session running so
-   * autosave never moves the caret or closes the side sheet. Attachments the
-   * draft still references are released here; the ones it dropped are trashed,
-   * exactly as an explicit save would.
+   * autosave never moves the caret or closes the side sheet. Pasted images the
+   * draft dropped stay in the vault until the card closes, so undo can bring
+   * their line back.
    */
   async autoSaveDetails(markdown) {
     const previousDetails = this.localDetails;
@@ -667,7 +664,6 @@ class CardModal extends Modal {
       throw error;
     }
     this.detailsUndoRecorded = true;
-    await this.finalizePendingDetailAttachments(this.localDetails);
   }
 
   /** The same write, plus closing the editing session it belonged to. */
@@ -680,6 +676,29 @@ class CardModal extends Modal {
     this.detailsEditDismissed = !this.localDetails;
   }
 
+  /**
+   * Closing can beat the field autosaves (e.g. the mobile back button): write the
+   * description and checklist-note drafts, then keep only the pasted images the
+   * saved description still uses.
+   */
+  async flushOnClose() {
+    if (!this.readOnly) {
+      for (const [path, body] of [...this.checklistNoteDrafts]) {
+        await this.persistChecklistNote(path, body).catch(console.error);
+      }
+      const draft = String(this.detailsDraft || "").trim();
+      const detailsChanged = this.editingDetails && draft !== this.localDetails;
+      if (detailsChanged) this.localDetails = draft;
+      if (detailsChanged || this.saveTimer) {
+        // A queued field save takes its own snapshot; the description takes one per session.
+        await this.saveNow({ recordUndo: !!this.saveTimer || !this.detailsUndoRecorded });
+      }
+      // A save already in flight must land before the lock is released.
+      await this.savePromise;
+    }
+    await this.finalizePendingDetailAttachments(this.readOnly ? "" : this.localDetails);
+  }
+
   async discardPendingDetailAttachment(path) {
     if (!this.pendingDetailAttachments || !this.pendingDetailAttachments.has(path)) return;
     const attachment = this.app.vault.getAbstractFileByPath(path);
@@ -689,13 +708,6 @@ class CardModal extends Modal {
     } catch (error) {
       this.pendingDetailAttachments.add(path);
       throw error;
-    }
-  }
-
-  async discardPendingDetailAttachments() {
-    if (!this.pendingDetailAttachments) return;
-    for (const path of [...this.pendingDetailAttachments]) {
-      await this.discardPendingDetailAttachment(path);
     }
   }
 
@@ -726,11 +738,12 @@ class CardModal extends Modal {
     const current = await this.app.vault.read(file);
     const updated = checklistItemNoteWithBody(current, body);
     if (updated !== current) await this.app.vault.modify(file, updated);
+    // Drafts hold only unwritten text, so closing never rewrites a note from a stale copy.
+    if (this.checklistNoteDrafts.get(filePath) === body) this.checklistNoteDrafts.delete(filePath);
   }
 
-  beginChecklistNoteEdit(filePath, body) {
+  beginChecklistNoteEdit(filePath) {
     this.editingChecklistNotes.add(filePath);
-    if (!this.checklistNoteDrafts.has(filePath)) this.checklistNoteDrafts.set(filePath, String(body || ""));
   }
 
   updateChecklistNoteDraft(filePath, draft) {

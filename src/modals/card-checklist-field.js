@@ -586,7 +586,7 @@ function buildChecklistsField(modal) {
             addButtonIcon(editButton, "pencil");
             const beginEditing = () => {
               if (modal.readOnly) return;
-              modal.beginChecklistNoteEdit(file.path, body);
+              modal.beginChecklistNoteEdit(file.path);
               showNoteBody().catch(console.error);
             };
             editButton.addEventListener("click", beginEditing);
