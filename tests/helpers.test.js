@@ -25,6 +25,7 @@ const {
   decodeListMeta,
   detectObsidianLocale,
   encodeListMeta,
+  extraFrontmatterLines,
   fieldDateLabel,
   getLocale,
   matchesDateFilter,
@@ -893,11 +894,41 @@ function testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts() {
   assert.deepStrictEqual(checklistItemTexts(twice), [["Arriba"]]);
 }
 
+// Bug 4 (0.5.0): rewriting a card note dropped every frontmatter key Kanux does not write.
+function testExtraFrontmatterLinesKeepsOnlyKeysKanuxDoesNotWrite() {
+  const note = [
+    "---",
+    "aliases:",
+    "  - junta",
+    "kanban-card-id: card-1",
+    "tags:",
+    "  - idea",
+    "cssclasses: [ancho]",
+    "",
+    "due: 2026-01-01",
+    "autor: Ana",
+    "---",
+    "",
+    "# T",
+  ].join("\n");
+  assert.deepStrictEqual(extraFrontmatterLines(note), ["aliases:", "  - junta", "cssclasses: [ancho]", "autor: Ana"]);
+  assert.deepStrictEqual(extraFrontmatterLines(note.replace(/\n/g, "\r\n")), extraFrontmatterLines(note));
+  assert.deepStrictEqual(extraFrontmatterLines("# Sin frontmatter\n\nautor: Ana\n"), []);
+}
+
+// Bug 4 (0.5.1): a blank line inside a "|" block is part of that key's value.
+function testExtraFrontmatterLinesKeepsBlankLinesInsideABlock() {
+  const note = "---\nresumen: |\n  Uno\n\n  Dos\n\nkanban-card-id: card-1\nautor: Ana\n---\n\n# T\n";
+  assert.deepStrictEqual(extraFrontmatterLines(note), ["resumen: |", "  Uno", "", "  Dos", "autor: Ana"]);
+}
+
 testLegacyChecklistMigration();
 testBug2SpanishHeadingInsideDetailsDoesNotCutIt();
 testBug2SubheadingNamedLikeASectionIsNotTheSection();
 testBug2DetallesIsTheDetailsOfACardWithNoDetailsHeading();
 testBug2SpanishHeadingAboveTheCanonicalOnesStillCounts();
+testExtraFrontmatterLinesKeepsOnlyKeysKanuxDoesNotWrite();
+testExtraFrontmatterLinesKeepsBlankLinesInsideABlock();
 testRegisteredIconAndGenericFallback();
 testChecklistItemNoteBody();
 testNamedChecklistRoundTrip();

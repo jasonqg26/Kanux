@@ -1639,6 +1639,19 @@ const WRITTEN_CARD_NOTE = [
   "",
 ].join("\n");
 
+// Bug 4 (0.5.0) changed writeCardFile for every card: a card with no extra
+// frontmatter must still be written exactly as 0.5.0 wrote it.
+async function testWriteCardFileWritesANormalCardExactlyAsBefore() {
+  const { plugin, card, contents } = createWrittenCardScenario();
+
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], WRITTEN_CARD_NOTE);
+
+  card.details = "Ship it twice.";
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], WRITTEN_CARD_NOTE.replace("Ship it.", "Ship it twice."));
+}
+
 // Bug 2 (0.5.1): renaming "## Details" to "## Detalles" in the editor emptied the card,
 // and opening it and saving wrote that empty description over the text.
 async function testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten() {
@@ -1653,6 +1666,30 @@ async function testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten()
 
   await plugin.writeCardFile(card);
   assert.strictEqual(contents[card.filePath], WRITTEN_CARD_NOTE.replace("Ship it.", "Enviar el viernes."));
+}
+
+// Bug 4 (0.5.0): frontmatter keys the user adds to a card note survive every rewrite.
+async function testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite() {
+  const { plugin, card, contents } = createWrittenCardScenario();
+  const userKeys = "aliases:\n  - despliegue\ncssclasses: [ancho]\n";
+  await plugin.writeCardFile(card);
+  // The user adds keys in the editor and a sync reads the note.
+  contents[card.filePath] = WRITTEN_CARD_NOTE.replace("---\nkanban-card-id", `---\n${userKeys}kanban-card-id`);
+  plugin.diskSignatures.set(card.id, contents[card.filePath]);
+
+  card.completed = true;
+  await plugin.writeCardFile(card);
+  const expected = WRITTEN_CARD_NOTE
+    .replace("completed: false", "completed: true")
+    .replace("due: 2026-12-31\n", `due: 2026-12-31\n${userKeys}`);
+  assert.strictEqual(contents[card.filePath], expected);
+
+  // Writing again changes nothing: no duplicated keys, no extra lines.
+  card.completed = false;
+  await plugin.writeCardFile(card);
+  card.completed = true;
+  await plugin.writeCardFile(card);
+  assert.strictEqual(contents[card.filePath], expected);
 }
 
 async function run() {
@@ -1698,7 +1735,9 @@ async function run() {
   await testSaveRenameDeleteListTemplatesAndEmptyBoardGuard();
   await testCreateBoardFromListTemplateAndEmptyListsOption();
   await testSaveBoardListTemplateCommandAndSettingsManagement();
+  await testWriteCardFileWritesANormalCardExactlyAsBefore();
   await testBug2CardWithDetallesHeadingKeepsItsTextWhenOpenedAndWritten();
+  await testBug4WriteCardFileKeepsFrontmatterKeysItDoesNotWrite();
   console.log("plugin tests passed");
 }
 

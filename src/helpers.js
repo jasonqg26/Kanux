@@ -78,6 +78,7 @@ module.exports = {
   addButtonIcon: dom.addButtonIcon,
   getSection: markdown.getSection,
   getSectionAny: markdown.getSectionAny,
+  extraFrontmatterLines: markdown.extraFrontmatterLines,
   parseChecklist: checklists.parseChecklist,
   checklistItemNoteBody: checklists.checklistItemNoteBody,
   checklistItemNoteWithBody: checklists.checklistItemNoteWithBody,

@@ -203,9 +203,37 @@ function parseCardMarkdown(markdown) {
   };
 }
 
+// Every frontmatter key writeCardFile writes itself; anything else belongs to the user.
+const WRITTEN_CARD_KEYS = new Set([...CARD_METADATA_KEYS, "tags", "kanux-board", "kanux-list-color"]);
+
+/**
+ * Frontmatter blocks (key line plus its indented or "- " lines) that Kanux does not
+ * write, such as aliases or cssclasses, so rewriting a card note keeps them.
+ */
+function extraFrontmatterLines(markdown) {
+  const frontmatter = String(markdown || "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!frontmatter) return [];
+  const kept = [];
+  let keep = false;
+  let blankLines = [];
+  for (const line of frontmatter[1].split(/\r?\n/)) {
+    if (!line.trim()) {
+      blankLines.push(line);
+      continue;
+    }
+    const key = line.match(/^([^\s#-][^:]*):/);
+    if (key) keep = !WRITTEN_CARD_KEYS.has(key[1].trim());
+    // A blank line is part of a value only when the value goes on below it (a "|" block).
+    if (keep) kept.push(...(key ? [] : blankLines), line);
+    blankLines = [];
+  }
+  return kept;
+}
+
 module.exports = {
   getSection,
   getSectionAny,
+  extraFrontmatterLines,
   parseCardMarkdown,
   encodeListMeta,
   decodeListMeta,

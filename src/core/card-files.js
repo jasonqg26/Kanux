@@ -9,6 +9,7 @@ const {
   cleanColor,
   cleanCardCode,
   cleanDate,
+  extraFrontmatterLines,
   kanuxListTag,
   labelsToFrontmatter,
   parseCardMarkdown,
@@ -221,12 +222,17 @@ const cardFileMethods = {
     return tags.filter(Boolean);
   },
 
-  async cardTags(card, taskTag) {
-    const file = this.app.vault.getAbstractFileByPath(card.filePath);
-    const existing = file && file.extension === "md" ? this.extractTags(await this.app.vault.read(file)) : [];
+  async cardTags(card, taskTag, existingMarkdown) {
+    if (existingMarkdown === undefined) existingMarkdown = await this.readCardFileText(card);
+    const existing = this.extractTags(existingMarkdown);
     const tags = existing.filter((tag) => !tag.startsWith("kanux/"));
     if (taskTag) tags.push(taskTag);
     return Array.from(new Set(tags));
+  },
+
+  async readCardFileText(card) {
+    const file = this.app.vault.getAbstractFileByPath(card.filePath);
+    return file && file.extension === "md" ? this.app.vault.read(file) : "";
   },
 
   tagFrontmatter(tags) {
@@ -272,7 +278,8 @@ const cardFileMethods = {
     if (board) card.boardId = board.id;
     await this.ensureBoardFolder(board);
     const list = this.findList(card.listId, board);
-    const tags = await this.cardTags(card, this.kanuxTag(board, list));
+    const existingMarkdown = await this.readCardFileText(card);
+    const tags = await this.cardTags(card, this.kanuxTag(board, list), existingMarkdown);
     // Position within the list, from the live cardIds order. This is the ONLY
     // place card order is persisted to a synced file (data.json order does not
     // sync), so the other device can restore the same order.
@@ -296,6 +303,7 @@ const cardFileMethods = {
       `archived: ${card.archived ? "true" : "false"}`,
       `start: ${cleanDate(card.startDate)}`,
       `due: ${cleanDate(card.dueDate)}`,
+      ...extraFrontmatterLines(existingMarkdown),
       "---",
       "",
       `# ${textLine(card.title)}`,
