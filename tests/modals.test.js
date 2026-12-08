@@ -41,6 +41,8 @@ const {
   inlineAutoformatMatch,
   splitDetailSegments,
 } = require("../src/modals");
+const { detailsHtmlToMd } = require("../src/modals/details-markdown");
+const { mountBlockDetailsEditor } = require("../src/modals/details-block-editor");
 const { buildChecklistsField } = require("../src/modals/card-checklist-field");
 const { createEmbeddedMarkdownEditor } = require("../src/editor/embedded-editor");
 
@@ -227,6 +229,73 @@ function testDescriptionImageSegmentation() {
     "https://example.com/photo.jpg",
   ]);
   assert.ok(segments.some((segment) => segment.type === "md" && segment.text.includes("[ordinary link](note.md)")));
+}
+
+/** Builds, from the HTML detailsMdToHtml writes, the few DOM members detailsHtmlToMd reads. */
+function parseDetailsHtml(html) {
+  const decode = (text) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
+  const element = (tagName, attributes) => {
+    const node = {
+      nodeType: 1,
+      tagName,
+      childNodes: [],
+      dataset: {},
+      classList: { contains: (name) => String(attributes.class || "").split(" ").includes(name) },
+      get children() { return node.childNodes.filter((child) => child.nodeType === 1); },
+      getAttribute: (name) => (name in attributes ? attributes[name] : null),
+      // The serializer only ever asks for ":scope > li".
+      querySelectorAll: () => node.children.filter((child) => child.tagName === "LI"),
+    };
+    Object.keys(attributes).filter((name) => name.startsWith("data-")).forEach((name) => {
+      node.dataset[name.slice(5).replace(/-(\w)/g, (match, letter) => letter.toUpperCase())] = attributes[name];
+    });
+    return node;
+  };
+  const root = element("DIV", {});
+  const open = [root];
+  for (const [, closing, tag, attributeText, text] of html.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
+    const parent = open[open.length - 1];
+    if (text !== undefined) {
+      parent.childNodes.push({ nodeType: 3, textContent: decode(text) });
+    } else if (closing) {
+      open.pop();
+    } else {
+      const attributes = {};
+      for (const [, name, value] of attributeText.matchAll(/([\w-]+)="([^"]*)"/g)) attributes[name] = decode(value);
+      const child = element(tag.toUpperCase(), attributes);
+      parent.childNodes.push(child);
+      if (!/^(BR|HR)$/.test(child.tagName)) open.push(child);
+    }
+  }
+  return root;
+}
+
+const roundTripDetails = (markdown) => detailsHtmlToMd(parseDetailsHtml(detailsMdToHtml(markdown)));
+
+/** A `*`, `_`, `~~` or backtick inside a wikilink, link or URL is part of it, never formatting. */
+function testDescriptionRoundTripKeepsLinksIntact() {
+  [
+    "See [[Mi_nota_2]], [[a*b]] and https://x.com/a_b_c",
+    "[[a`b]] then `code`, [[a~~b~~|alias *x*]] and **bold [[c*d]]**",
+    "[label](https://x.com/a*b*c~~d~~) and https://x.com/a*b*c",
+  ].forEach((markdown) => assert.strictEqual(roundTripDetails(markdown), markdown));
+  assert.strictEqual(detailsMdToHtml("https://x.com/a*b*c"), "<p>https://x.com/a*b*c</p>");
+}
+
+/** Nested items keep their indent, and an ordered list keeps the number it starts at. */
+function testDescriptionRoundTripKeepsListNestingAndNumbering() {
+  [
+    "3. Third\n4. Fourth\n\t1. Nested\n\t2. Nested again\n\t\t- Deeper\n5. Fifth",
+    "- Top\n  - Two-space child\n- Back",
+  ].forEach((markdown) => assert.strictEqual(roundTripDetails(markdown), markdown));
+}
+
+/** A blank line inside a quote or a callout stays in it. */
+function testDescriptionRoundTripKeepsBlankQuoteLines() {
+  [
+    "> Quote\n>\n> After the blank line",
+    "> [!note] Title\n> Body\n>\n> More",
+  ].forEach((markdown) => assert.strictEqual(roundTripDetails(markdown), markdown));
 }
 
 async function testExplicitSaveReportsFailureWithoutPoisoningQueue() {
@@ -508,6 +577,80 @@ async function testDroppedImagesWaitForCloseOrLockLoss() {
   lockLost.modal.enterReadOnly({ name: "Ana" });
   await settle();
   assert.deepStrictEqual(lockLost.trashed, ["Board/attachments/unsaved.png"]);
+}
+
+/** Runs `body` with the mock DOM and the browser globals the modals touch while they render. */
+async function withMockDom(body) {
+  const previous = { document: global.document, Option: global.Option, requestAnimationFrame: global.requestAnimationFrame };
+  global.document = makePopoverMockDom();
+  global.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
+  global.requestAnimationFrame = () => 0;
+  try {
+    await body();
+  } finally {
+    Object.assign(global, previous);
+  }
+}
+
+/** Mounts the block editor on the mock DOM; `drafts` records every markdown it syncs. */
+function mountMockBlockEditor(markdown, modal) {
+  const drafts = [];
+  const finished = [];
+  const node = (tag) => document.createElement(tag);
+  const field = node("div");
+  mountBlockDetailsEditor({
+    modal,
+    field,
+    header: node("div"),
+    heading: node("h3"),
+    editor: node("textarea"),
+    imageInput: node("input"),
+    state: {
+      noteMode: false,
+      fieldTitle: "Description",
+      placeholder: "",
+      makeTool: () => node("button"),
+      makeTextTool: () => node("button"),
+      getDraft: () => markdown,
+      applyDraft: (draft) => drafts.push(draft),
+      flushOnBlur() {},
+      buildEditorActions: () => node("div"),
+      finishEditing: async () => { finished.push(true); },
+    },
+  });
+  const frame = field.children[1];
+  return { frame, blocksHost: frame.children[1], drafts, finished };
+}
+
+const mockEditorModal = (discarded = []) => ({
+  card: { id: "card-1" },
+  readOnly: false,
+  plugin: { resolveCardImage: () => null },
+  discardPendingDetailAttachment: async (path) => { discarded.push(path); },
+});
+
+/** Escape, Mod+S and Mod+Enter end editing in the editor alone: the card modal must not close too. */
+async function testBlockEditorShortcutsStopAtTheEditor() {
+  await withMockDom(() => {
+    const { frame, finished } = mountMockBlockEditor("Text", mockEditorModal());
+    [{ key: "Escape" }, { key: "s", ctrlKey: true }, { key: "Enter", metaKey: true }].forEach((keys) => {
+      let stopped = false;
+      frame.dispatch("keydown", { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...keys, stopPropagation() { stopped = true; } });
+      assert.ok(stopped, `${keys.key} reached the card modal`);
+    });
+    assert.strictEqual(finished.length, 3);
+  });
+}
+
+/** The trash chip only removes the block; closing the card decides on the file, so undo can bring it back. */
+async function testBlockEditorImageRemovalKeepsTheFile() {
+  await withMockDom(() => {
+    const discarded = [];
+    const { blocksHost, drafts } = mountMockBlockEditor("Text\n\n![[Board/attachments/pasted.png]]", mockEditorModal(discarded));
+    blocksHost.querySelector(".ot-block-image-remove").click();
+    assert.strictEqual(drafts[drafts.length - 1], "Text");
+    assert.deepStrictEqual(discarded, []);
+  });
 }
 
 function makePopoverMockDom() {
@@ -1012,6 +1155,9 @@ async function run() {
   testInlineAutoformatMatching();
   testEmbeddedEditorFallsBackWithoutInternalApi();
   testDescriptionImageSegmentation();
+  testDescriptionRoundTripKeepsLinksIntact();
+  testDescriptionRoundTripKeepsListNestingAndNumbering();
+  testDescriptionRoundTripKeepsBlankQuoteLines();
   testAppearancePreviewPaintsImageBackground();
   testAppearancePreviewAppliesLabelDisplayMode();
   await testExplicitSaveReportsFailureWithoutPoisoningQueue();
@@ -1024,6 +1170,8 @@ async function run() {
   await testClosingKeepsOnlyImagesTheSavedDescriptionUses();
   await testClosingReleasesTheLockAfterSaving();
   await testDroppedImagesWaitForCloseOrLockLoss();
+  await testBlockEditorShortcutsStopAtTheEditor();
+  await testBlockEditorImageRemovalKeepsTheFile();
   await testMemberPickerFiltersAndCreatesInlineMembers();
   testCardAndTemplateModalsRenderMembersWithoutSyncDeck();
   testCreateBoardModalAdvancedFolderAndPreview();

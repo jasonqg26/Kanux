@@ -12,19 +12,68 @@ function escapeDetailsHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+function formatEmphasis(html) {
+  return html
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/~~([^~]+)~~/g, "<s>$1</s>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+}
+
+// Code spans, wikilinks, links and bare URLs, leftmost first. They are rendered
+// before the emphasis rules run, so a `*`, `~~` or backtick inside a link
+// target stays part of it (and never lands inside an HTML attribute).
+const INLINE_LITERAL = /`([^`]+)`|\[\[([^|\]]+)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\(([^)\s]+)\)|https?:\/\/\S*[^\s*~`]/g;
+
+function inlineLiteralToHtml(token, code, target, alias, label, href) {
+  if (code !== undefined) return `<code>${escapeDetailsHtml(code)}</code>`;
+  if (target !== undefined) {
+    const hasAlias = alias !== undefined;
+    const text = hasAlias ? alias : target.split("/").pop();
+    const path = escapeDetailsHtml(target);
+    return `<a class="internal-link" data-wikilink="true" data-has-alias="${hasAlias}" data-href="${path}" href="${path}">${escapeDetailsHtml(text)}</a>`;
+  }
+  if (label !== undefined) return `<a href="${escapeDetailsHtml(href)}">${formatEmphasis(escapeDetailsHtml(label))}</a>`;
+  return escapeDetailsHtml(token);
+}
+
 function inlineMdToHtml(text) {
-  let out = escapeDetailsHtml(text);
-  out = out.replace(/\[\[([^|\]]+)(?:\|([^\]]+))?\]\]/g, (match, target, alias) => {
-    const hasAlias = alias != null;
-    const label = hasAlias ? alias : target.split("/").pop();
-    return `<a class="internal-link" data-wikilink="true" data-has-alias="${hasAlias ? "true" : "false"}" data-href="${target}" href="${target}">${label}</a>`;
+  const literals = [];
+  const masked = String(text).replace(INLINE_LITERAL, (...match) => {
+    literals.push(inlineLiteralToHtml(...match));
+    return `\u0000${literals.length - 1}\u0000`;
   });
-  out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
-  out = out.replace(/~~([^~]+)~~/g, "<s>$1</s>");
-  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
-  return out;
+  return formatEmphasis(escapeDetailsHtml(masked)).replace(/\u0000(\d+)\u0000/g, (match, index) => literals[index]);
+}
+
+const LIST_ITEM = /^(\s*)([-*]|\d+[.)])\s+(.*)$/;
+
+// One list from lines[start] on. A deeper-indented run becomes a list nested
+// in the item above it; the list keeps its indent and its first number so it
+// serializes back exactly as typed.
+function listMdToHtml(lines, start, indent) {
+  const firstMarker = lines[start].match(LIST_ITEM)[2];
+  const ordered = /\d/.test(firstMarker);
+  const startNumber = parseInt(firstMarker, 10);
+  const items = [];
+  let i = start;
+  while (i < lines.length) {
+    const item = lines[i].match(LIST_ITEM);
+    if (!item || item[1].length < indent.length) break;
+    if (item[1].length > indent.length) {
+      const nested = listMdToHtml(lines, i, item[1]);
+      items[items.length - 1] += nested.html;
+      i = nested.next;
+      continue;
+    }
+    if (/\d/.test(item[2]) !== ordered) break;
+    items.push(inlineMdToHtml(item[3]));
+    i += 1;
+  }
+  const tag = ordered ? "ol" : "ul";
+  const startAttr = ordered && startNumber !== 1 ? ` start="${startNumber}"` : "";
+  const indentAttr = indent ? ` data-indent="${indent}"` : "";
+  return { html: `<${tag}${startAttr}${indentAttr}>${items.map((item) => `<li>${item}</li>`).join("")}</${tag}>`, next: i };
 }
 
 function detailsMdToHtml(markdown) {
@@ -48,24 +97,11 @@ function detailsMdToHtml(markdown) {
       i += 1;
       continue;
     }
-    if (/^[-*]\s+/.test(line)) {
+    if (/^([-*]|\d+[.)])\s+/.test(line)) {
       flushPara();
-      const items = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
-        items.push(`<li>${inlineMdToHtml(lines[i].replace(/^[-*]\s+/, ""))}</li>`);
-        i += 1;
-      }
-      html.push(`<ul>${items.join("")}</ul>`);
-      continue;
-    }
-    if (/^\d+[.)]\s+/.test(line)) {
-      flushPara();
-      const items = [];
-      while (i < lines.length && /^\d+[.)]\s+/.test(lines[i])) {
-        items.push(`<li>${inlineMdToHtml(lines[i].replace(/^\d+[.)]\s+/, ""))}</li>`);
-        i += 1;
-      }
-      html.push(`<ol>${items.join("")}</ol>`);
+      const list = listMdToHtml(lines, i, "");
+      html.push(list.html);
+      i = list.next;
       continue;
     }
     if (/^>\s?/.test(line)) {
@@ -134,6 +170,45 @@ function detailsHtmlToMd(root) {
       }
     });
   };
+  const isBlock = (node) => node.nodeType === 1 && BLOCK_TAGS.test(node.tagName);
+  const hasBlockChild = (el) => Array.from(el.children || []).some(isBlock);
+  // Items keep the indent and first number the markdown gave the list; a list
+  // the editor nested on its own goes one tab deeper than its parent.
+  const serializeList = (list, lines, fallbackIndent) => {
+    const indent = list.dataset.indent || fallbackIndent;
+    const start = parseInt(list.getAttribute("start"), 10);
+    let n = Number.isNaN(start) ? 1 : start;
+    list.querySelectorAll(":scope > li").forEach((li) => {
+      const inlineOnly = { childNodes: Array.from(li.childNodes).filter((c) => !isBlock(c)) };
+      lines.push(`${indent}${list.tagName === "UL" ? "-" : `${n++}.`} ${inline(inlineOnly)}`);
+      Array.from(li.children).filter(isBlock).forEach((nested) => {
+        if (nested.tagName === "UL" || nested.tagName === "OL") serializeList(nested, lines, `${indent}\t`);
+        else serializeBlock(nested, lines); // other blocks inside an item flatten to sibling lines
+      });
+    });
+  };
+  // One line per <p>/<div> (an empty one is a blank quote line) and per run of
+  // loose inline content; a trailing <br> only holds the caret.
+  const quoteLines = (quote) => {
+    const lines = [];
+    const pushText = (text) => lines.push(...text.replace(/\n$/, "").split("\n"));
+    let run = [];
+    const flushRun = () => {
+      const text = inline({ childNodes: run });
+      if (text.trim()) pushText(text);
+      run = [];
+    };
+    quote.childNodes.forEach((child) => {
+      if (!isBlock(child)) { run.push(child); return; }
+      flushRun();
+      if (/^(P|DIV)$/.test(child.tagName) && !hasBlockChild(child)) { pushText(inline(child)); return; }
+      const sub = [];
+      serializeBlock(child, sub);
+      pushText(sub.join("\n"));
+    });
+    flushRun();
+    return lines;
+  };
   const serializeBlock = (el, parts) => {
     const tag = el.tagName;
     if (/^H[1-6]$/.test(tag)) {
@@ -142,33 +217,18 @@ function detailsHtmlToMd(root) {
     }
     if (tag === "UL" || tag === "OL") {
       const lines = [];
-      let n = 1;
-      el.querySelectorAll(":scope > li").forEach((li) => {
-        const nestedBlocks = Array.from(li.children).filter((c) => BLOCK_TAGS.test(c.tagName));
-        const inlineOnly = { childNodes: Array.from(li.childNodes).filter((c) => !(c.nodeType === 1 && BLOCK_TAGS.test(c.tagName))) };
-        lines.push(tag === "UL" ? `- ${inline(inlineOnly)}` : `${n++}. ${inline(inlineOnly)}`);
-        // Nested lists/blocks inside an item flatten to sibling lines.
-        nestedBlocks.forEach((nested) => {
-          const sub = [];
-          serializeBlock(nested, sub);
-          sub.forEach((line) => lines.push(line));
-        });
-      });
+      serializeList(el, lines, "");
       parts.push(lines.join("\n"));
       return;
     }
     if (tag === "BLOCKQUOTE") {
-      const sub = [];
-      serializeChildren(el, sub);
-      const flat = sub.length ? sub.join("\n") : inline(el);
-      parts.push(flat.split("\n").map((l) => `> ${l}`).join("\n"));
+      parts.push(quoteLines(el).map((line) => (line ? `> ${line}` : ">")).join("\n"));
       return;
     }
     if (tag === "HR") { parts.push("---"); return; }
     // P/DIV: a real paragraph when it only holds inline content; a transparent
     // container when Chromium nested block elements inside it.
-    const hasBlockChild = Array.from(el.children || []).some((c) => BLOCK_TAGS.test(c.tagName));
-    if (hasBlockChild) { serializeChildren(el, parts); return; }
+    if (hasBlockChild(el)) { serializeChildren(el, parts); return; }
     const text = inline(el);
     if (text.trim()) parts.push(text);
   };

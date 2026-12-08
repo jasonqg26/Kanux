@@ -319,15 +319,18 @@ function mountBlockDetailsEditor({ modal, field, header, heading, editor, imageI
   if (!noteMode) modal.insertDetailAtCaret = insertDetailAtCaret;
 
   const actions = state.buildEditorActions();
+  // Keys handled here stop here, so the card modal and Obsidian do not act on them again.
   editorFrame.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
+      event.stopPropagation();
       state.finishEditing().catch(console.error);
       return;
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       state.finishEditing().catch(console.error);
       return;
     }
@@ -344,6 +347,7 @@ function mountBlockDetailsEditor({ modal, field, header, heading, editor, imageI
         }[key];
       if (shortcut) {
         event.preventDefault();
+        event.stopPropagation();
         shortcut();
       }
     }
@@ -584,9 +588,10 @@ function appendImageBlock({
       blocks[at - 1].value = merged.join("\n\n");
       blocks.splice(at, 1);
     }
+    // The file stays so undo can bring the image back; closing the card
+    // trashes it if the saved description no longer uses it.
     syncDraft();
     renderBlocks();
-    modal.discardPendingDetailAttachment(block.target).catch(console.error);
   });
   remove.classList.add("ot-block-image-remove");
   wrap.append(remove);
