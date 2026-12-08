@@ -327,6 +327,20 @@ async function testAutoSaveRecordsOneUndoPerEditingSession() {
   assert.deepStrictEqual(snapshots, [true, false, false, false, true]);
 }
 
+/** Opening an archived card draws its restore banner; 0.5.0 threw here and left the modal blank. */
+function testArchivedCardBannerOffersRestore() {
+  const prevDoc = global.document;
+  global.document = makePopoverMockDom();
+  try {
+    const modal = Object.create(CardModal.prototype);
+    modal.readOnly = false;
+    const banner = modal.buildArchivedBanner();
+    assert.strictEqual(banner.querySelectorAll(".ot-text-button").length, 1);
+  } finally {
+    global.document = prevDoc;
+  }
+}
+
 async function testPendingDescriptionAttachmentsFollowSaveAndCancel() {
   const trashed = [];
   const modal = Object.create(CardModal.prototype);
@@ -862,6 +876,7 @@ async function run() {
   await testDescriptionSaveRollsBackAfterFailure();
   await testAutoSaveKeepsTheEditingSessionOpen();
   await testAutoSaveRecordsOneUndoPerEditingSession();
+  testArchivedCardBannerOffersRestore();
   await testPendingDescriptionAttachmentsFollowSaveAndCancel();
   await testMemberPickerFiltersAndCreatesInlineMembers();
   testCardAndTemplateModalsRenderMembersWithoutSyncDeck();

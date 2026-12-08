@@ -14,6 +14,7 @@ const {
   normalizeDependencies,
   renderIcon,
   t,
+  textButton,
   textLine,
   uid,
 } = require("../helpers");
