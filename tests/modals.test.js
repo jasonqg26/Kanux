@@ -29,10 +29,13 @@ Module._load = function load(request, parent, isMain) {
 };
 
 const {
+  ArchivedCardsModal,
   BoardAppearanceModal,
   CardModal,
   CardTemplateModal,
   CreateBoardModal,
+  MoveCardToBoardModal,
+  QuickAddCardModal,
   VaultFolderSuggestModal,
   openMemberPickerPopover,
   closeMemberPickerPopover,
@@ -653,6 +656,82 @@ async function testBlockEditorImageRemovalKeepsTheFile() {
   });
 }
 
+/** Renders a picker modal into the mock DOM and counts its close() calls. */
+function openMockPicker(modal) {
+  const contentEl = document.createElement("div");
+  contentEl.empty = () => contentEl.replaceChildren();
+  contentEl.createEl = (tag, { text }) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    contentEl.append(el);
+    return el;
+  };
+  modal.contentEl = contentEl;
+  modal.closed = 0;
+  modal.close = () => { modal.closed += 1; };
+  modal.onOpen();
+  return contentEl;
+}
+
+/** A second Move or Add while the first still runs is ignored, and Enter that commits IME text does not add. */
+async function testListPickersSubmitOnce() {
+  await withMockDom(async () => {
+    const board = { id: "board-1", name: "Board", lists: [{ id: "list-1", title: "To do" }] };
+    const moves = [];
+    const created = [];
+    let finishMove;
+    const plugin = {
+      data: { boards: [board], cards: { "card-1": { id: "card-1", title: "Card" } } },
+      findBoardForCard: () => board,
+      findBoard: () => board,
+      getBoard: () => board,
+      moveCardToBoard(...args) {
+        moves.push(args);
+        return new Promise((resolve) => { finishMove = resolve; });
+      },
+      async createCard(listId, title) { created.push([listId, title]); },
+    };
+
+    const move = new MoveCardToBoardModal({}, plugin, "card-1");
+    const moveButton = openMockPicker(move).querySelector(".mod-cta");
+    moveButton.click();
+    moveButton.click();
+    finishMove(true);
+    await settle();
+    assert.strictEqual(moves.length, 1);
+    assert.strictEqual(move.closed, 1);
+
+    const quickAdd = new QuickAddCardModal({}, plugin);
+    const quickAddEl = openMockPicker(quickAdd);
+    quickAddEl.querySelectorAll(".ot-picker-modal-select")[1].value = "list-1";
+    const titleInput = quickAddEl.querySelector(".ot-picker-modal-input");
+    titleInput.value = "New card";
+    titleInput.dispatch("keydown", { key: "Enter", isComposing: true });
+    assert.deepStrictEqual(created, []);
+    titleInput.dispatch("keydown", { key: "Enter", isComposing: false });
+    titleInput.dispatch("keydown", { key: "Enter", isComposing: false });
+    await settle();
+    assert.deepStrictEqual(created, [["list-1", "New card"]]);
+    assert.strictEqual(quickAdd.closed, 1);
+  });
+}
+
+/** An archived card's code chip is drawn in its own board's look, which is looked up by board id. */
+async function testArchivedRowsLookUpTheBoardAppearanceById() {
+  await withMockDom(() => {
+    const looked = [];
+    const modal = Object.create(ArchivedCardsModal.prototype);
+    modal.plugin = {
+      getBoardAppearance(boardId) {
+        looked.push(boardId);
+        return { codes: { style: "outline", color: "", placement: "inline" } };
+      },
+    };
+    modal.buildRow({ id: "board-1", name: "Board" }, { id: "card-1", code: "KX-1", title: "Card" }, { title: "Done" });
+    assert.deepStrictEqual(looked, ["board-1"]);
+  });
+}
+
 function makePopoverMockDom() {
   const createNode = (tagName) => {
     const classes = new Set();
@@ -1172,6 +1251,8 @@ async function run() {
   await testDroppedImagesWaitForCloseOrLockLoss();
   await testBlockEditorShortcutsStopAtTheEditor();
   await testBlockEditorImageRemovalKeepsTheFile();
+  await testListPickersSubmitOnce();
+  await testArchivedRowsLookUpTheBoardAppearanceById();
   await testMemberPickerFiltersAndCreatesInlineMembers();
   testCardAndTemplateModalsRenderMembersWithoutSyncDeck();
   testCreateBoardModalAdvancedFolderAndPreview();

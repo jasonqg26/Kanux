@@ -96,15 +96,23 @@ class MoveCardToBoardModal extends Modal {
     cancel.addEventListener("click", () => this.close());
     const submit = createElement("button", "mod-cta", t("modals.picker.moveSubmit"));
     submit.type = "button";
+    // A second click while the move still runs would move the card twice.
+    let moving = false;
     submit.addEventListener("click", async () => {
-      const moved = await this.plugin.moveCardToBoard(this.cardId, boardSelect.value, listSelect.value, {
-        moveFile: moveFileCheckbox ? moveFileCheckbox.checked : false,
-      });
-      if (moved) {
-        const targetBoard = this.plugin.findBoard(boardSelect.value);
-        new Notice(t("modals.picker.movedNotice", { board: targetBoard ? targetBoard.name : t("modals.picker.boardFallback") }));
+      if (moving) return;
+      moving = true;
+      try {
+        const moved = await this.plugin.moveCardToBoard(this.cardId, boardSelect.value, listSelect.value, {
+          moveFile: moveFileCheckbox ? moveFileCheckbox.checked : false,
+        });
+        if (moved) {
+          const targetBoard = this.plugin.findBoard(boardSelect.value);
+          new Notice(t("modals.picker.movedNotice", { board: targetBoard ? targetBoard.name : t("modals.picker.boardFallback") }));
+        }
+        this.close();
+      } finally {
+        moving = false;
       }
-      this.close();
     });
     actions.append(cancel, submit);
     contentEl.append(actions);
@@ -145,28 +153,37 @@ class QuickAddCardModal extends Modal {
       contentEl.append(titleField);
     }
 
+    // A second Enter or click while the first add still runs would add the card twice.
+    let submitting = false;
     const submitForm = async () => {
-      const listId = listSelect.value;
-      if (!listId) return;
-      if (isLinkMode) {
-        const cardId = await this.plugin.linkExistingNoteAsCard(this.existingFile, listId);
-        if (cardId) new Notice(t("modals.picker.addedNoteNotice", { name: this.existingFile.basename }));
+      if (submitting) return;
+      submitting = true;
+      try {
+        const listId = listSelect.value;
+        if (!listId) return;
+        if (isLinkMode) {
+          const cardId = await this.plugin.linkExistingNoteAsCard(this.existingFile, listId);
+          if (cardId) new Notice(t("modals.picker.addedNoteNotice", { name: this.existingFile.basename }));
+          this.close();
+          return;
+        }
+        const title = textLine(titleInput.value);
+        if (!title) {
+          titleInput.focus();
+          return;
+        }
+        await this.plugin.createCard(listId, title);
+        new Notice(t("modals.picker.createdCardNotice", { title }));
         this.close();
-        return;
+      } finally {
+        submitting = false;
       }
-      const title = textLine(titleInput.value);
-      if (!title) {
-        titleInput.focus();
-        return;
-      }
-      await this.plugin.createCard(listId, title);
-      new Notice(t("modals.picker.createdCardNotice", { title }));
-      this.close();
     };
 
     if (titleInput) {
       titleInput.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
+        // Enter that commits IME composition only confirms the typed text.
+        if (event.key === "Enter" && !event.isComposing) {
           event.preventDefault();
           submitForm();
         }

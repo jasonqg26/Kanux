@@ -106,7 +106,7 @@ class ArchivedCardsModal extends Modal {
     const titleRow = createElement("div", "ot-archived-modal-title");
     if (card.code) {
       const codeLook = this.plugin.getBoardAppearance
-        ? this.plugin.getBoardAppearance(board).codes
+        ? this.plugin.getBoardAppearance(board.id).codes
         : undefined;
       titleRow.append(cardCodeChip(card.code, codeLook));
     }
